@@ -38,9 +38,6 @@ jobs:
         with:
           bun-version: "1.4.2"
 
-      - name: Install PostgreSQL client tools
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
-
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -56,11 +53,16 @@ jobs:
       - name: Frontend Unit & Component Tests with Coverage (Vitest + RTL)
         run: bun --filter @homestock/web test:coverage
 
-      - name: PostgreSQL Backup & Restore Verification
+      - name: PostgreSQL Backup & Restore Verification (matching PG 16 client)
         env:
           SOURCE_DB_URL: postgresql://homestock:homestock_test_password@localhost:5432/homestock_test
           ADMIN_DB_URL: postgresql://homestock:homestock_test_password@localhost:5432/postgres
-        run: bash infrastructure/scripts/verify-backup-restore.sh
+        run: |
+          docker run --rm --network host \
+            -e SOURCE_DB_URL \
+            -e ADMIN_DB_URL \
+            -v "${{ github.workspace }}/infrastructure/scripts/verify-backup-restore.sh:/verify.sh:ro" \
+            postgres:16-alpine bash /verify.sh
 
       - name: Production Build
         run: bun run build
