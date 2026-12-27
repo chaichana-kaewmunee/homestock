@@ -14,12 +14,20 @@
     "test": "bun --filter @homestock/api test",
     "test:unit": "bun --filter @homestock/api test:unit",
     "test:integration": "bun --filter @homestock/api test:integration",
+    "test:api": "bun --filter @homestock/api test:api",
     "test:security": "bun --filter @homestock/api test:security",
+    "test:web": "bun --filter @homestock/web test:coverage",
+    "test:e2e": "playwright test",
+    "audit": "bun audit",
+    "db:wait": "bun --filter @homestock/api db:wait",
     "db:generate": "bun --filter @homestock/api db:generate",
     "db:migrate": "bun --filter @homestock/api db:migrate",
     "db:seed": "bun --filter @homestock/api db:seed"
   },
   "devDependencies": {
     "typescript": "^5.8.0"
+  },
+  "overrides": {
+    "esbuild": "^0.25.12"
   }
 }

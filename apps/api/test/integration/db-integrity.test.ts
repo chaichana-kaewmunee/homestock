@@ -71,63 +71,73 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
 
   it("rejects cross-household category reference via composite FK", async () => {
     await expect(
-      db.insert(inventoryItems).values({
-        householdId: householdAId,
-        categoryId: categoryBId,
-        name: "Cross-tenant item",
-        quantity: "1.000",
-        unit: "pcs",
-      })
+      (async () => {
+        await db.insert(inventoryItems).values({
+          householdId: householdAId,
+          categoryId: categoryBId,
+          name: "Cross-tenant item",
+          quantity: "1.000",
+          unit: "pcs",
+        });
+      })()
     ).rejects.toThrow();
   });
 
   it("rejects cross-household shopping list link via composite FK", async () => {
     await expect(
-      db.insert(shoppingListItems).values({
-        householdId: householdBId,
-        inventoryItemId: itemAId,
-        name: "Cross-tenant link",
-        quantity: "1.000",
-        unit: "pcs",
-      })
+      (async () => {
+        await db.insert(shoppingListItems).values({
+          householdId: householdBId,
+          inventoryItemId: itemAId,
+          name: "Cross-tenant link",
+          quantity: "1.000",
+          unit: "pcs",
+        });
+      })()
     ).rejects.toThrow();
   });
 
   it("rejects negative inventory quantity via CHECK constraint", async () => {
     await expect(
-      db.insert(inventoryItems).values({
-        householdId: householdAId,
-        name: "Negative item",
-        quantity: "-1.000",
-        unit: "pcs",
-      })
+      (async () => {
+        await db.insert(inventoryItems).values({
+          householdId: householdAId,
+          name: "Negative item",
+          quantity: "-1.000",
+          unit: "pcs",
+        });
+      })()
     ).rejects.toThrow();
   });
 
   it("rejects purchase_date after expiry_date via CHECK constraint", async () => {
     await expect(
-      db.insert(inventoryItems).values({
-        householdId: householdAId,
-        name: "Invalid dates",
-        quantity: "1.000",
-        unit: "pcs",
-        purchaseDate: "2026-09-10",
-        expiryDate: "2026-09-01",
-      })
+      (async () => {
+        await db.insert(inventoryItems).values({
+          householdId: householdAId,
+          name: "Invalid dates",
+          quantity: "1.000",
+          unit: "pcs",
+          purchaseDate: "2026-09-10",
+          expiryDate: "2026-09-01",
+        });
+      })()
     ).rejects.toThrow();
   });
 
   it("enforces inventory_movements math invariant (after = before + change)", async () => {
     await expect(
-      db.insert(inventoryMovements).values({
-        householdId: householdAId,
-        inventoryItemId: itemAId,
-        actorUserId: userId,
-        movementType: "adjustment",
-        quantityBefore: "5.000",
-        quantityChange: "-2.000",
-        quantityAfter: "4.000", // intentionally wrong
-      })
+      (async () => {
+        await db.insert(inventoryMovements).values({
+          householdId: householdAId,
+          inventoryItemId: itemAId,
+          actorUserId: userId,
+          movementType: "adjustment",
+          quantityBefore: "5.000",
+          quantityChange: "-2.000",
+          quantityAfter: "4.000", // intentionally wrong
+        });
+      })()
     ).rejects.toThrow();
   });
 
@@ -142,14 +152,16 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       idempotencyKey: key,
     });
     await expect(
-      db.insert(notifications).values({
-        householdId: householdAId,
-        inventoryItemId: itemAId,
-        type: "expiring_soon",
-        title: "Duplicate",
-        message: "Duplicate alert",
-        idempotencyKey: key,
-      })
+      (async () => {
+        await db.insert(notifications).values({
+          householdId: householdAId,
+          inventoryItemId: itemAId,
+          type: "expiring_soon",
+          title: "Duplicate",
+          message: "Duplicate alert",
+          idempotencyKey: key,
+        });
+      })()
     ).rejects.toThrow();
   });
 

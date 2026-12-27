@@ -38,17 +38,32 @@ jobs:
         with:
           bun-version: "1.4.2"
 
+      - name: Install PostgreSQL client tools
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Typecheck
+      - name: Strict Typecheck (shared, api, web)
         run: bun run typecheck
 
-      - name: Apply migrations to empty test database
-        run: bun run db:migrate
+      - name: Wait for PostgreSQL and apply migrations from empty DB
+        run: bun run db:wait && bun run db:migrate
 
-      - name: Unit, Security, Integration, Concurrency & API Tests with Coverage
+      - name: Backend Unit, Security, DB Integration, Concurrency & API Tests with Coverage
         run: bun --filter @homestock/api test --coverage
+
+      - name: Frontend Unit & Component Tests with Coverage (Vitest + RTL)
+        run: bun --filter @homestock/web test:coverage
+
+      - name: PostgreSQL Backup & Restore Verification
+        env:
+          SOURCE_DB_URL: postgresql://homestock:homestock_test_password@localhost:5432/homestock_test
+          ADMIN_DB_URL: postgresql://homestock:homestock_test_password@localhost:5432/postgres
+        run: bash infrastructure/scripts/verify-backup-restore.sh
 
       - name: Production Build
         run: bun run build
+
+      - name: Dependency Security Audit (bun audit)
+        run: bun audit

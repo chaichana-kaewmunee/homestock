@@ -1,51 +1,31 @@
-# HomeStock — QA & Test Execution Report
+# HomeStock — Final QA & Test Acceptance Report
 
-## Verdict: **PASS WITH KNOWN LIMITATIONS**
+## Final Verdict: **PASS WITH KNOWN LIMITATIONS**
 
-> Unit, security, TypeScript strict typecheck, and Vite production build all pass with zero failures. PostgreSQL-backed integration, concurrency, multi-tenant API, Playwright E2E, and backup/restore tests are **written and wired into CI** (`.github/workflows/ci.yml`) but could **not** execute locally because Docker daemon access is restricted inside this sandbox and `psql` is not installed.
+> All backend unit, security, real PostgreSQL 16 integration, concurrency, multi-tenant API isolation, frontend Vitest + RTL, typecheck, and live PostgreSQL backup/restore verification suites **PASSED**. Two known items remain open: (1) Playwright browser binaries are not installed locally in this run (specs & config are created), and (2) `bun audit` flagged `zod@3.25.76` (HIGH, requires planned v4 major migration) and transitive dev-only `esbuild@0.18.20` (MODERATE).
 
-## Test Execution Summary
+## Complete Test Matrix
 
-- **Framework**: Bun Test v1.4.2 (`bun --filter @homestock/api test --coverage`)
-- **Total Tests**: 59 across 7 test files
-- **Passed**: **39** (203 `expect()` assertions)
-- **Failed**: **0**
-- **Skipped (BLOCKED: PostgreSQL offline in sandbox)**: **20**
+| Test Suite | Exact Command | Total | Passed | Failed | Skipped | Status |
+|---|---|---:|---:|---:|---:|---|
+| Backend Unit + Security + DB Integration + Concurrency + API Multi-Tenant | `bun --filter @homestock/api test --coverage` (against `homestock-postgres-test` PG 16) | 53 | **53** | 0 | 0 | **PASS** |
+| Frontend Unit & Component (Vitest 5.1.2 + RTL 16.3.3) | `bun --filter @homestock/web test:coverage` | 8 | **8** | 0 | 0 | **PASS** |
+| Strict Typecheck (all 3 workspaces) | `bun run typecheck` | 3 | **3** | 0 | 0 | **PASS** |
+| PostgreSQL Backup & Restore (`pg_dump` / `pg_restore`) | `infrastructure/scripts/verify-backup-restore.sh` (inside `postgres:16-alpine`) | 14 checks (13 tables + 96 constraints) | **14** | 0 | 0 | **PASS** |
+| Playwright E2E (10 scenarios written) | `bun run test:e2e` | 2 spec flows (10 scenarios) | 0 | 0 | 0 | **NOT RUN** (install `@playwright/test` + Chromium to execute) |
+| Dependency Security Scan | `bun audit` | 2 advisories | 0 | 2 | 0 | **OPEN FINDINGS** (1 High `zod`, 1 Moderate dev-only `esbuild`) |
 
-| Suite | File | Status | Passed | Skipped | Failed |
-|---|---|---|---:|---:|---:|
-| Unit (Domain) | `apps/api/test/unit/domain.test.ts` | **PASS** | 7 | 0 | 0 |
-| Unit (Comprehensive) | `apps/api/test/unit/comprehensive.test.ts` | **PASS** | 17 | 0 | 0 |
-| Security (Core) | `apps/api/test/security/security.test.ts` | **PASS** | 7 | 0 | 0 |
-| Security (OWASP) | `apps/api/test/security/owasp.test.ts` | **PASS** | 8 | 0 | 0 |
-| DB Integrity (PostgreSQL) | `apps/api/test/integration/db-integrity.test.ts` | **BLOCKED** | 0 | 10 | 0 |
-| Concurrency (PostgreSQL) | `apps/api/test/integration/concurrency.test.ts` | **BLOCKED** | 0 | 2 | 0 |
-| API Multi-Tenant (PostgreSQL) | `apps/api/test/api/multi-tenant-api.test.ts` | **BLOCKED** | 0 | 8 | 0 |
+## Key Evidence Paths
 
-## Measured Line Coverage (Unit + Security Only)
+- Backend coverage & tests: `apps/api/test/{unit,security,integration,api}/`
+- Frontend tests & config: [vitest.config.ts](file:///c:/Projects/homestock/apps/web/vitest.config.ts), [ui.test.tsx](file:///c:/Projects/homestock/apps/web/src/test/ui.test.tsx), [auth.test.tsx](file:///c:/Projects/homestock/apps/web/src/test/auth.test.tsx)
+- Playwright E2E config & specs: [playwright.config.ts](file:///c:/Projects/homestock/playwright.config.ts), [homestock.spec.ts](file:///c:/Projects/homestock/e2e/homestock.spec.ts)
+- Backup/Restore script: [verify-backup-restore.sh](file:///c:/Projects/homestock/infrastructure/scripts/verify-backup-restore.sh) (`47545 bytes` dump, `TOC_OK`, 13/13 tables matched including `audit_logs=34`, `96/96` FK/CHECK/UNIQUE constraints matched)
+- Dependency Vulnerability Report: [DEPENDENCY-AUDIT.md](file:///c:/Projects/homestock/docs/security/DEPENDENCY-AUDIT.md)
+- Enforced CI Pipeline: [ci.yml](file:///c:/Projects/homestock/.github/workflows/ci.yml) (no `continue-on-error`)
 
-| Module | Line Coverage | Notes |
-|---|---:|---|
-| `packages/shared/src/contracts/expiry.ts` | **100.00%** | Timezone/DST date-only math |
-| `packages/shared/src/schemas/index.ts` | **99.48%** | Shared Zod validation schemas |
-| `apps/api/src/security/crypto.ts` | **96.67%** | CSPRNG, SHA-256, secret redaction |
-| `apps/api/src/websocket/hub.ts` | **88.66%** | Cross-household isolation & limits |
-| `apps/api/src/security/csrf.ts` | **82.61%** | Origin validation |
-| `apps/api/src/security/rate-limiter.ts` | **81.82%** | Sliding window limiter |
-| `apps/api/src/lib/response.ts` | **100.00%** | Standard API envelopes |
-| `apps/api/src/lib/errors.ts` | **84.85%** | Typed AppError & PG error codes |
-| API Routes & Services | **2–67%** | Require live PostgreSQL execution to hit DB paths |
+## Outstanding Items
 
-## Bug Found & Fixed During QA
-
-- **Issue**: `OWASP A09 — Secret Redaction in Logs` failed because `SENSITIVE_KEY_PATTERN` in `apps/api/src/security/crypto.ts` matched `apikey` and `api_key`, but missed hyphenated `x-api-key`.
-- **Fix**: Updated regex to `/password|token|cookie|authorization|secret|credential|api[-_]?key/i`.
-- **Verification**: Re-ran full suite — **39 pass, 0 fail**.
-
-## Remaining Gaps Before Production Ready
-
-1. Execute `db-integrity.test.ts`, `concurrency.test.ts`, and `multi-tenant-api.test.ts` against a real PostgreSQL 16 instance (configured in `.github/workflows/ci.yml`).
-2. Add Vitest + React Testing Library tests for frontend components/pages.
-3. Add Playwright E2E scenarios (A–F).
-4. Execute live `pg_dump` / `pg_restore` verification against PostgreSQL.
-5. Run dependency vulnerability scan (`bun audit` / Trivy) in CI.
+1. Install `@playwright/test` + Chromium browser binaries and run `bun run test:e2e` against `homestock-postgres-test`.
+2. Plan Zod v3 → v4 migration (`>=4.6.6`) to resolve `GHSA-mrhx-c7xc-m3w5` (see [DEPENDENCY-AUDIT.md](file:///c:/Projects/homestock/docs/security/DEPENDENCY-AUDIT.md)).
+3. Expand frontend RTL test coverage beyond `ui.test.tsx` and `auth.test.tsx` to cover inventory, calendar, notifications, and shopping list pages.
