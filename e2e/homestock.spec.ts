@@ -276,4 +276,103 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await outsiderCtx.close();
     }
   });
+
+  test("Phase A-C workflows: category edit, location filter, quick consume, shopping link, archive/restore, and member RBAC management", async ({
+    browser,
+  }) => {
+    const id = uid();
+    const ownerCtx = await browser.newContext();
+    const memberCtx = await browser.newContext();
+    const ownerPage = await ownerCtx.newPage();
+    const memberPage = await memberCtx.newPage();
+
+    try {
+      const ownerEmail = `p2-owner-${id}@example.com`;
+      const memberEmail = `p2-member-${id}@example.com`;
+
+      // Owner registers and creates household
+      await ownerPage.goto("/register");
+      await ownerPage.getByLabel("Full name").fill("Phase2 Owner");
+      await ownerPage.getByLabel("Email").fill(ownerEmail);
+      await ownerPage.getByLabel("Password").fill("StrongPass1!");
+      await ownerPage.getByRole("button", { name: "Create account" }).click();
+      await ownerPage.getByLabel("Household name").fill(`Phase2 Home ${id}`);
+      await ownerPage.getByRole("button", { name: "Create household" }).click();
+      await expect(ownerPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+      // 1. Category create & edit modal (PATCH)
+      await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Categories" }).click();
+      await ownerPage.getByLabel("Category name").fill("Snacks");
+      await ownerPage.getByRole("button", { name: "Add category" }).click();
+      await expect(ownerPage.getByText("Snacks")).toBeVisible();
+      await ownerPage.getByRole("button", { name: "Edit Snacks" }).click();
+      const editDialog = ownerPage.getByRole("dialog");
+      await editDialog.getByLabel("Category name").fill("Pantry Snacks");
+      await editDialog.getByRole("button", { name: "Save changes" }).click();
+      await expect(ownerPage.getByText("Pantry Snacks")).toBeVisible();
+
+      // 2. Inventory create, location filter, quick consume, add to shopping list
+      await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inventory" }).click();
+      await ownerPage.getByRole("link", { name: "Add item" }).click();
+      await ownerPage.getByLabel("Item name").fill("Green Tea");
+      await ownerPage.getByLabel("Location").fill("TopCabinet");
+      await ownerPage.getByLabel("Quantity").fill("3");
+      await ownerPage.getByLabel("Unit").fill("boxes");
+      await ownerPage.getByRole("button", { name: "Create item" }).click();
+      await expect(ownerPage.getByRole("heading", { name: "Green Tea" })).toBeVisible();
+
+      await ownerPage.getByRole("button", { name: "Consume 1" }).click();
+      await expect(ownerPage.getByText("2 boxes")).toBeVisible();
+      await ownerPage.getByRole("button", { name: "To shopping list" }).click();
+      await expect(ownerPage.getByText('Added "Green Tea" to your shopping list.')).toBeVisible();
+
+      // Verify item appears in Shopping List
+      await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Shopping list" }).click();
+      await expect(ownerPage.getByRole("heading", { name: "Shopping List", exact: true })).toBeVisible();
+      await expect(ownerPage.getByText("Green Tea", { exact: true })).toBeVisible();
+
+      // Location filter & Archive/Restore flow
+      await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inventory" }).click();
+      await ownerPage.getByLabel("Filter by location").selectOption("TopCabinet");
+      const table = ownerPage.getByRole("table");
+      await expect(table.getByRole("link", { name: "Green Tea" })).toBeVisible();
+      await table.getByRole("link", { name: "Green Tea" }).click();
+      await ownerPage.getByRole("button", { name: "Archive" }).click();
+      await ownerPage.getByRole("button", { name: "Archive item" }).click();
+      await expect(ownerPage).toHaveURL(/\/inventory$/);
+
+      await ownerPage.getByRole("checkbox", { name: "Show archived" }).click();
+      await expect(table.getByText("Archived", { exact: true })).toBeVisible();
+      await table.getByRole("button", { name: "Restore" }).click();
+      await expect(ownerPage.getByText('Restored "Green Tea".')).toBeVisible();
+
+      // 3. Member invite -> role update (member -> admin) -> remove via ConfirmDialog
+      await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Members" }).click();
+      await ownerPage.getByLabel("Email address").fill(memberEmail);
+      await ownerPage.getByRole("button", { name: "Send invite" }).click();
+      const inviteBanner = await ownerPage.getByText(/Share this one-time token:/).textContent();
+      const token = inviteBanner?.split(":").pop()?.trim() ?? "";
+      expect(token.length).toBeGreaterThan(20);
+
+      await memberPage.goto("/register");
+      await memberPage.getByLabel("Full name").fill("Phase2 Member");
+      await memberPage.getByLabel("Email").fill(memberEmail);
+      await memberPage.getByLabel("Password").fill("StrongPass1!");
+      await memberPage.getByRole("button", { name: "Create account" }).click();
+      await memberPage.getByLabel("Invitation token").fill(token);
+      await memberPage.getByRole("button", { name: "Accept invitation" }).click();
+      await expect(memberPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+      await ownerPage.reload();
+      await ownerPage.getByLabel("Role for Phase2 Member").selectOption("admin");
+      await expect(ownerPage.getByText("Updated Phase2 Member's role to admin.")).toBeVisible();
+
+      await ownerPage.getByRole("button", { name: "Remove Phase2 Member" }).click();
+      await ownerPage.getByRole("button", { name: "Remove member" }).click();
+      await expect(ownerPage.getByText("Removed Phase2 Member from the household.")).toBeVisible();
+    } finally {
+      await ownerCtx.close();
+      await memberCtx.close();
+    }
+  });
 });
