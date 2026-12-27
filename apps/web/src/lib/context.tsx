@@ -141,7 +141,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.onmessage = (event) => {
         try {
           const parsed = JSON.parse(String(event.data)) as WsEventEnvelope;
-          if (parsed && parsed.event) {
+          if (parsed?.event) {
             setLastWsEvent(parsed);
           }
         } catch {

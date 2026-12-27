@@ -81,7 +81,7 @@ export class HouseholdWsHub {
     let removed = 0;
     for (const clientId of Array.from(userSet)) {
       const client = this.clientsById.get(clientId);
-      if (client && client.subscribedHouseholds.has(householdId)) {
+      if (client?.subscribedHouseholds.has(householdId)) {
         this.unsubscribe(clientId, householdId);
         removed += 1;
       }

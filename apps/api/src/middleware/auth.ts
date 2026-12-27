@@ -174,7 +174,7 @@ export async function resolveSessionFromRequest(
     )
     .limit(1);
 
-  if (!row || !row.isActive) return null;
+  if (!row?.isActive) return null;
 
   return {
     sessionId: row.sessionId,

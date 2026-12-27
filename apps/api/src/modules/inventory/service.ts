@@ -94,7 +94,6 @@ function getOrderColumn(sortBy: InventorySortField) {
       return inventoryItems.createdAt;
     case "updatedAt":
       return inventoryItems.updatedAt;
-    case "expiryDate":
     default:
       return inventoryItems.expiryDate;
   }
@@ -290,7 +289,6 @@ export const inventoryService = {
       userId,
       "inventory:create"
     );
-    const settings = await getHouseholdSettings(householdId);
 
     try {
       const created = await db.transaction(async (tx) => {

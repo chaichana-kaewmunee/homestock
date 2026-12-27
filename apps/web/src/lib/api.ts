@@ -45,7 +45,7 @@ export async function apiRequest<T, M = PaginationMeta | null>(
     M
   > | null;
 
-  if (!response.ok || !payload || !payload.success) {
+  if (!response.ok || !payload?.success) {
     const err =
       payload && !payload.success
         ? payload.error
