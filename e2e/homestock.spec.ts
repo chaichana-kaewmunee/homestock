@@ -303,7 +303,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       // 1. Category create & edit modal (PATCH)
       await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Categories" }).click();
       await ownerPage.getByLabel("Category name").fill("Snacks");
-      await ownerPage.getByRole("button", { name: "Add category" }).click();
+      await ownerPage.getByRole("button", { name: "Add", exact: true }).click();
       await expect(ownerPage.getByText("Snacks")).toBeVisible();
       await ownerPage.getByRole("button", { name: "Edit Snacks" }).click();
       const editDialog = ownerPage.getByRole("dialog");
@@ -364,6 +364,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await expect(memberPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 
       await ownerPage.reload();
+      await expect(ownerPage.getByRole("heading", { name: "Members & Invitations" })).toBeVisible();
       await ownerPage.getByLabel("Role for Phase2 Member").selectOption("admin");
       await expect(ownerPage.getByText("Updated Phase2 Member's role to admin.")).toBeVisible();
 
@@ -371,8 +372,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await ownerPage.getByRole("button", { name: "Remove member" }).click();
       await expect(ownerPage.getByText("Removed Phase2 Member from the household.")).toBeVisible();
     } finally {
-      await ownerCtx.close();
-      await memberCtx.close();
+      await Promise.allSettled([ownerCtx.close(), memberCtx.close()]);
     }
   });
 });

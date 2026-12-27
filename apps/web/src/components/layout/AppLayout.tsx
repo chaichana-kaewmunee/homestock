@@ -64,9 +64,27 @@ export function AppLayout({ children }: { children: ReactNode }) {
       setUnreadCount(0);
       return;
     }
+    let cancelled = false;
+    apiRequest<DashboardSummaryDTO>(
+      `/api/households/${activeHousehold.id}/dashboard`
+    )
+      .then((res) => {
+        if (!cancelled) setUnreadCount(res.data.unreadNotifications);
+      })
+      .catch(() => {
+        // Non-critical badge refresh
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeHousehold]);
+
+  useEffect(() => {
     if (
-      lastWsEvent &&
-      lastWsEvent.householdId !== activeHousehold.id
+      !activeHousehold ||
+      !lastWsEvent ||
+      lastWsEvent.householdId !== activeHousehold.id ||
+      !lastWsEvent.event.startsWith("notification.")
     ) {
       return;
     }
