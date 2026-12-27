@@ -81,10 +81,14 @@ export function CategoriesPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-stone-700 mb-1">
+              <label
+                htmlFor="category-color"
+                className="block text-sm font-medium text-stone-700 mb-1"
+              >
                 Color
               </label>
               <input
+                id="category-color"
                 type="color"
                 value={color}
                 onChange={(e) => setColor(e.target.value)}

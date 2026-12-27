@@ -13,6 +13,17 @@ interface RequestMeta {
   userAgent: string | null;
 }
 
+let dummyPasswordHashPromise: Promise<string> | null = null;
+function getDummyPasswordHash(): Promise<string> {
+  if (!dummyPasswordHashPromise) {
+    dummyPasswordHashPromise = Bun.password.hash(
+      "homestock-dummy-timing-guard",
+      { algorithm: "argon2id" }
+    );
+  }
+  return dummyPasswordHashPromise;
+}
+
 function toUserDTO(user: typeof users.$inferSelect): UserDTO {
   return {
     id: user.id,
@@ -97,6 +108,8 @@ export const authService = {
       .limit(1);
 
     if (!user) {
+      // Mitigate login timing side-channel by executing Argon2id verify on unknown emails
+      await Bun.password.verify(input.password, await getDummyPasswordHash());
       await auditLogService.record({
         action: "auth.login_failed",
         resourceType: "auth",
@@ -157,6 +170,8 @@ export const authService = {
       .update(sessions)
       .set({ revokedAt: new Date() })
       .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+
+    wsHub.disconnectSession(sessionId);
 
     await auditLogService.record({
       actorUserId: userId,

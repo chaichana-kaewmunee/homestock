@@ -8,11 +8,16 @@ import {
   inventoryItems,
   inventoryMovements,
   notifications,
+  notificationJobs,
   sessions,
   shoppingListItems,
   users,
 } from "../../src/db/schema/index";
-import { inventoryService } from "../../src/modules/inventory/service";
+import { dashboardService } from "../../src/modules/dashboard/service";
+import { authService } from "../../src/modules/auth/service";
+import { escapeLikePattern, inventoryService } from "../../src/modules/inventory/service";
+import { authorizationService } from "../../src/security/authorization";
+import { pruneExpiredRecords } from "../../src/workers/notification-worker";
 
 const dbAvailable = await checkDatabaseHealth();
 
@@ -255,5 +260,129 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
     });
     expect(lowRes.total).toBe(1);
     expect(lowRes.items[0]?.isLowStock).toBe(true);
+  });
+
+  it("AUD-SEC-05: escapes ILIKE wildcards (%, _, \\) safely in search and location filters", async () => {
+    expect(escapeLikePattern("100%_test\\a")).toBe("100\\%\\_test\\\\a");
+
+    await db.insert(inventoryItems).values([
+      {
+        householdId: householdAId,
+        name: `100% Juice-${suffix}`,
+        quantity: "2.000",
+        unit: "bottle",
+        location: "Shelf_1",
+      },
+      {
+        householdId: householdAId,
+        name: `1000g Rice-${suffix}`,
+        quantity: "2.000",
+        unit: "bag",
+        location: "ShelfX1",
+      },
+    ]);
+
+    const searchRes = await inventoryService.list(householdAId, userId, {
+      page: 1,
+      pageSize: 20,
+      search: "100%",
+      sortBy: "name",
+      sortDir: "asc",
+    });
+    expect(searchRes.items.map((i) => i.name)).toEqual([`100% Juice-${suffix}`]);
+
+    const locRes = await inventoryService.list(householdAId, userId, {
+      page: 1,
+      pageSize: 20,
+      location: "Shelf_1",
+      sortBy: "name",
+      sortDir: "asc",
+    });
+    expect(locRes.items.map((i) => i.name)).toEqual([`100% Juice-${suffix}`]);
+  });
+
+  it("AUD-BUG-03: aggregates dashboard summary accurately in PostgreSQL SQL", async () => {
+    const summary = await dashboardService.getSummary(householdAId, userId);
+    expect(summary.totalInventory).toBeGreaterThanOrEqual(3);
+    expect(summary.expiredItems).toBe(1);
+    expect(summary.lowStock).toBe(1);
+  });
+
+  it("AUD-BUG-04: denies membership lookup when user is deactivated", async () => {
+    const [inactiveUser] = await db
+      .insert(users)
+      .values({
+        name: "Inactive User",
+        email: `inactive-${suffix}@example.com`,
+        passwordHash: "hash",
+        isActive: false,
+      })
+      .returning();
+
+    await db.insert(householdMembers).values({
+      householdId: householdAId,
+      userId: inactiveUser!.id,
+      role: "member",
+    });
+
+    const membership = await authorizationService.getMembership(
+      householdAId,
+      inactiveUser!.id
+    );
+    expect(membership).toBeNull();
+  });
+
+  it("AUD-INFO-01: prunes expired sessions and old completed notification jobs", async () => {
+    const oldDate = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    const [oldSession] = await db
+      .insert(sessions)
+      .values({
+        userId,
+        tokenHash: `expired-prune-${suffix}`,
+        expiresAt: oldDate,
+      })
+      .returning();
+
+    const [oldJob] = await db
+      .insert(notificationJobs)
+      .values({
+        householdId: householdAId,
+        jobType: "deliver:low_stock",
+        status: "completed",
+        scheduledAt: oldDate,
+        attempts: 1,
+        maxAttempts: 3,
+        updatedAt: oldDate,
+      })
+      .returning();
+
+    const pruned = await pruneExpiredRecords();
+    expect(pruned.deletedSessions).toBeGreaterThanOrEqual(1);
+    expect(pruned.deletedJobs).toBeGreaterThanOrEqual(1);
+
+    const remainingSessions = await db
+      .select()
+      .from(sessions)
+      .where(eq(sessions.id, oldSession!.id));
+    const remainingJobs = await db
+      .select()
+      .from(notificationJobs)
+      .where(eq(notificationJobs.id, oldJob!.id));
+
+    expect(remainingSessions.length).toBe(0);
+    expect(remainingJobs.length).toBe(0);
+  });
+
+  it("AUD-SEC-04: performs dummy Argon2id verification on unknown email login", async () => {
+    const start = performance.now();
+    await expect(
+      authService.login(
+        { email: `nonexistent-${suffix}@example.com`, password: "WrongPassword1!" },
+        { ipAddress: "127.0.0.1", userAgent: "bun-test" }
+      )
+    ).rejects.toThrow("Invalid email or password");
+    const elapsedMs = performance.now() - start;
+    // Argon2id verification takes significantly longer than a fast DB lookup (<5ms)
+    expect(elapsedMs).toBeGreaterThan(50);
   });
 });

@@ -129,7 +129,11 @@ export function NotificationsPage() {
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-stone-900">{n.title}</span>
                   {!n.isRead && (
-                    <span className="h-2 w-2 rounded-full bg-emerald-600" aria-label="Unread" />
+                    <span
+                      className="h-2 w-2 rounded-full bg-emerald-600"
+                      role="img"
+                      aria-label="Unread"
+                    />
                   )}
                 </div>
                 <p className="text-sm text-stone-600 mt-0.5">{n.message}</p>

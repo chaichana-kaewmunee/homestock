@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { z } from "zod";
 import { MAX_WS_MESSAGE_BYTES, uuidSchema } from "@homestock/shared";
+import { db } from "../db/client";
+import { sessions, users } from "../db/schema/index";
 import { resolveSessionFromRequest } from "../middleware/auth";
 import { authorizationService } from "../security/authorization";
 import { assertWebSocketOrigin } from "../security/csrf";
@@ -16,6 +19,29 @@ const wsClientMessageSchema = z.discriminatedUnion("action", [
 interface WsSocketData {
   clientId?: string;
   userId?: string;
+  sessionId?: string;
+}
+
+async function isSessionStillActive(
+  sessionId: string,
+  userId: string
+): Promise<boolean> {
+  const now = new Date();
+  const [row] = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .innerJoin(users, eq(sessions.userId, users.id))
+    .where(
+      and(
+        eq(sessions.id, sessionId),
+        eq(sessions.userId, userId),
+        eq(users.isActive, true),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now)
+      )
+    )
+    .limit(1);
+  return Boolean(row);
 }
 
 export const websocketRoutes = new Elysia().ws("/ws", {
@@ -36,10 +62,12 @@ export const websocketRoutes = new Elysia().ws("/ws", {
     const data = ws.data as WsSocketData;
     data.clientId = clientId;
     data.userId = auth.user.id;
+    data.sessionId = auth.sessionId;
 
     const registered = wsHub.register({
       id: clientId,
       userId: auth.user.id,
+      sessionId: auth.sessionId,
       subscribedHouseholds: new Set<string>(),
       send: (payload: string) => ws.send(payload),
       close: (code?: number, reason?: string) => ws.close(code, reason),
@@ -63,7 +91,7 @@ export const websocketRoutes = new Elysia().ws("/ws", {
 
   async message(ws, rawMessage) {
     const data = ws.data as WsSocketData;
-    if (!data.clientId || !data.userId) {
+    if (!data.clientId || !data.userId || !data.sessionId) {
       ws.close(4001, "Authentication required");
       return;
     }
@@ -113,6 +141,14 @@ export const websocketRoutes = new Elysia().ws("/ws", {
 
     if (msg.action === "unsubscribe") {
       wsHub.unsubscribe(data.clientId, msg.householdId);
+      return;
+    }
+
+    // Re-verify session and active user status before granting subscriptions
+    const sessionActive = await isSessionStillActive(data.sessionId, data.userId);
+    if (!sessionActive) {
+      wsHub.unregister(data.clientId);
+      ws.close(4001, "Session revoked or account disabled");
       return;
     }
 

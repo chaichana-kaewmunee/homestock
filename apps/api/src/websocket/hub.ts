@@ -5,6 +5,7 @@ import { MAX_WS_CONNECTIONS_PER_USER } from "@homestock/shared";
 export interface WsClientHandle {
   id: string;
   userId: string;
+  sessionId?: string;
   send: (data: string) => void;
   close: (code?: number, reason?: string) => void;
   subscribedHouseholds: Set<string>;
@@ -86,6 +87,18 @@ export class HouseholdWsHub {
       }
     }
     return removed;
+  }
+
+  disconnectSession(sessionId: string): number {
+    let closed = 0;
+    for (const client of Array.from(this.clientsById.values())) {
+      if (client.sessionId === sessionId) {
+        client.close(4001, "Session revoked");
+        this.unregister(client.id);
+        closed += 1;
+      }
+    }
+    return closed;
   }
 
   disconnectUser(userId: string): void {

@@ -172,8 +172,10 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
 
       expect(fulfilled.length).toBe(1);
       expect(rejected.length).toBe(1);
-      expect(rejected[0]?.reason).toBeInstanceOf(AppError);
-      expect((rejected[0]?.reason as AppError).statusCode).toBe(409);
+      const firstRejected = rejected[0];
+      expect(firstRejected).toBeDefined();
+      expect(firstRejected?.reason).toBeInstanceOf(AppError);
+      expect((firstRejected!.reason as AppError).statusCode).toBe(409);
 
       const remainingOwners = await db
         .select()
@@ -225,7 +227,10 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
 
       expect(fulfilled.length).toBe(1);
       expect(rejected.length).toBe(1);
-      expect((rejected[0]?.reason as AppError).statusCode).toBe(409);
+      const firstRejectedRem = rejected[0];
+      expect(firstRejectedRem).toBeDefined();
+      expect(firstRejectedRem?.reason).toBeInstanceOf(AppError);
+      expect((firstRejectedRem!.reason as AppError).statusCode).toBe(409);
 
       const remainingOwners = await db
         .select()

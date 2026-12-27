@@ -102,7 +102,14 @@ export function CalendarPage() {
           </div>
           <div className="grid grid-cols-7 gap-1">
             {cells.map((dateStr, idx) => {
-              if (!dateStr) return <div key={`empty-${idx}`} className="h-16" />;
+              if (!dateStr) {
+                return (
+                  <div
+                    key={`pad-${year}-${month}-slot-${String(idx).padStart(2, "0")}`}
+                    className="h-16"
+                  />
+                );
+              }
               const dayItems = byDate.get(dateStr) ?? [];
               const isSelected = selectedDate === dateStr;
               const dayNum = Number(dateStr.slice(8, 10));

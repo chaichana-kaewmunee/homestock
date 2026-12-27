@@ -275,4 +275,86 @@ describe("WebSocket Connection Limit & Isolation", () => {
     const res = await app.handle(new Request("http://localhost:3001/health"));
     expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
   });
+
+  it("AUD-SEC-02: disconnectSession closes only sockets bound to the revoked session", () => {
+    const hub = new HouseholdWsHub();
+    const closed: string[] = [];
+    hub.register({
+      id: "ws-s1",
+      userId: "u-multi",
+      sessionId: "sess-1",
+      subscribedHouseholds: new Set(),
+      send: () => {},
+      close: (code) => closed.push(`s1:${code}`),
+    });
+    hub.register({
+      id: "ws-s2",
+      userId: "u-multi",
+      sessionId: "sess-2",
+      subscribedHouseholds: new Set(),
+      send: () => {},
+      close: (code) => closed.push(`s2:${code}`),
+    });
+    hub.subscribe("ws-s1", "hh-a");
+    hub.subscribe("ws-s2", "hh-a");
+
+    expect(hub.disconnectSession("sess-1")).toBe(1);
+    expect(closed).toEqual(["s1:4001"]);
+    expect(hub.getSubscriberCount("hh-a")).toBe(1);
+  });
+
+  it("AUD-SEC-03: rejects API requests exceeding 1 MiB Content-Length with 413", async () => {
+    const app = createApp();
+    const res = await app.handle(
+      new Request("http://localhost:3001/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": String(2 * 1024 * 1024),
+          Origin: "http://localhost:5173",
+        },
+        body: "{}",
+      })
+    );
+    expect(res.status).toBe(413);
+  });
+
+  it("AUD-SEC-06 & AUD-INFO-02: blocks dev DB password in prod and disables /openapi in prod", async () => {
+    const devCredProc = Bun.spawnSync(
+      ["bun", "-e", "import './src/config/env.ts'"],
+      {
+        cwd: `${import.meta.dir}/../..`,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://homestock:homestock_dev_password@db:5432/homestock",
+          SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+          COOKIE_SECURE: "true",
+        },
+      }
+    );
+    expect(devCredProc.exitCode).not.toBe(0);
+    expect(devCredProc.stderr.toString()).toContain("Development/test database credentials");
+
+    const openApiProc = Bun.spawnSync(
+      [
+        "bun",
+        "-e",
+        "import { createApp } from './src/app.ts'; const res = await createApp().handle(new Request('http://localhost:3001/openapi')); console.log(res.status);",
+      ],
+      {
+        cwd: `${import.meta.dir}/../..`,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
+          SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+          COOKIE_SECURE: "true",
+          ENABLE_OPENAPI: "false",
+        },
+      }
+    );
+    expect(openApiProc.exitCode).toBe(0);
+    expect(openApiProc.stdout.toString().trim()).toBe("404");
+  });
 });

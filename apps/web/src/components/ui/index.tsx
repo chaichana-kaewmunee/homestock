@@ -336,6 +336,9 @@ export function Modal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
     >
       <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl bg-surface p-6 shadow-xl border border-stone-200">
         <div className="mb-4 flex items-center justify-between gap-3">

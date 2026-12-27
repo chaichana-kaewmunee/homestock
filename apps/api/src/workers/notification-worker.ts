@@ -15,6 +15,7 @@ import {
   notificationJobs,
   notificationPreferences,
   notifications,
+  sessions,
 } from "../db/schema/index";
 import { logger } from "../lib/logger";
 import { wsHub } from "../websocket/hub";
@@ -307,10 +308,62 @@ export async function processPendingNotificationJobs(batchSize = 25): Promise<nu
   return completed;
 }
 
+const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+let lastPrunedAt = 0;
+
+/**
+ * Deletes expired/old revoked sessions and old completed/failed notification jobs
+ * to prevent unbounded table growth (AUD-INFO-01).
+ */
+export async function pruneExpiredRecords(now = new Date()): Promise<{
+  deletedSessions: number;
+  deletedJobs: number;
+}> {
+  const expiredSessionCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const revokedSessionCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const completedJobCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+  const deletedSessions = await db
+    .delete(sessions)
+    .where(
+      or(
+        lt(sessions.expiresAt, expiredSessionCutoff),
+        lt(sessions.revokedAt, revokedSessionCutoff)
+      )
+    )
+    .returning({ id: sessions.id });
+
+  const deletedJobs = await db
+    .delete(notificationJobs)
+    .where(
+      and(
+        or(
+          eq(notificationJobs.status, "completed"),
+          eq(notificationJobs.status, "failed")
+        ),
+        lt(notificationJobs.updatedAt, completedJobCutoff)
+      )
+    )
+    .returning({ id: notificationJobs.id });
+
+  return {
+    deletedSessions: deletedSessions.length,
+    deletedJobs: deletedJobs.length,
+  };
+}
+
 export async function runNotificationTick(): Promise<void> {
   const recovered = await recoverStuckJobs();
   const generated = await generateHouseholdNotifications();
   const processed = await processPendingNotificationJobs();
+
+  if (Date.now() - lastPrunedAt >= PRUNE_INTERVAL_MS) {
+    lastPrunedAt = Date.now();
+    const pruned = await pruneExpiredRecords();
+    if (pruned.deletedSessions > 0 || pruned.deletedJobs > 0) {
+      logger.info("Retention cleanup completed", pruned);
+    }
+  }
 
   if (recovered > 0 || generated.createdNotifications > 0 || processed > 0) {
     logger.info("Notification worker tick completed", {

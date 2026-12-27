@@ -5,7 +5,6 @@ import {
   desc,
   eq,
   gt,
-  ilike,
   isNotNull,
   isNull,
   lt,
@@ -118,6 +117,10 @@ async function getHouseholdSettings(householdId: string): Promise<{
   return row;
 }
 
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 export const inventoryService = {
   async list(
     householdId: string,
@@ -150,10 +153,16 @@ export const inventoryService = {
       conditions.push(eq(inventoryItems.categoryId, query.categoryId));
     }
     if (query.location) {
-      conditions.push(ilike(inventoryItems.location, query.location));
+      const escapedLocation = escapeLikePattern(query.location);
+      conditions.push(
+        sql`${inventoryItems.location} ILIKE ${escapedLocation} ESCAPE '\\'`
+      );
     }
     if (query.search) {
-      conditions.push(ilike(inventoryItems.name, `%${query.search}%`));
+      const escapedSearch = `%${escapeLikePattern(query.search)}%`;
+      conditions.push(
+        sql`${inventoryItems.name} ILIKE ${escapedSearch} ESCAPE '\\'`
+      );
     }
 
     // Push expiryStatus and lowStockOnly filters into PostgreSQL SQL (fixes BUG-01)

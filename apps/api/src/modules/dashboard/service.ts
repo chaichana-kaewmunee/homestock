@@ -1,6 +1,5 @@
-import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import {
-  calculateExpiryStatus,
   getLocalDateString,
   type DashboardSummaryDTO,
 } from "@homestock/shared";
@@ -38,11 +37,18 @@ export const dashboardService = {
 
     if (!household) throw AppError.notFound("Household not found");
 
-    const items = await db
+    const todayLocal = getLocalDateString(household.timezone);
+    const soonDate = new Date(`${todayLocal}T00:00:00Z`);
+    soonDate.setUTCDate(soonDate.getUTCDate() + household.expiringSoonDays);
+    const soonLocal = soonDate.toISOString().slice(0, 10);
+
+    // Push inventory summary counts into PostgreSQL SQL (fixes AUD-BUG-03)
+    const [inventoryAgg] = await db
       .select({
-        quantity: inventoryItems.quantity,
-        lowStockThreshold: inventoryItems.lowStockThreshold,
-        expiryDate: inventoryItems.expiryDate,
+        totalInventory: sql<number>`count(*)::int`,
+        lowStock: sql<number>`count(*) FILTER (WHERE ${inventoryItems.lowStockThreshold} > 0 AND ${inventoryItems.quantity} <= ${inventoryItems.lowStockThreshold})::int`,
+        expiredItems: sql<number>`count(*) FILTER (WHERE ${inventoryItems.expiryDate} IS NOT NULL AND ${inventoryItems.expiryDate} < ${todayLocal})::int`,
+        expiringSoon: sql<number>`count(*) FILTER (WHERE ${inventoryItems.expiryDate} IS NOT NULL AND ${inventoryItems.expiryDate} >= ${todayLocal} AND ${inventoryItems.expiryDate} <= ${soonLocal})::int`,
       })
       .from(inventoryItems)
       .where(
@@ -51,25 +57,6 @@ export const dashboardService = {
           isNull(inventoryItems.archivedAt)
         )
       );
-
-    let expiringSoon = 0;
-    let expiredItems = 0;
-    let lowStock = 0;
-
-    for (const item of items) {
-      const qty = Number(item.quantity);
-      const threshold = Number(item.lowStockThreshold);
-      if (threshold > 0 && qty <= threshold) {
-        lowStock += 1;
-      }
-      const status = calculateExpiryStatus(
-        item.expiryDate,
-        household.timezone,
-        household.expiringSoonDays
-      ).status;
-      if (status === "expired") expiredItems += 1;
-      else if (status === "expiring_soon") expiringSoon += 1;
-    }
 
     const [pendingShopping] = await db
       .select({ total: count() })
@@ -117,10 +104,10 @@ export const dashboardService = {
       .limit(8);
 
     return {
-      totalInventory: items.length,
-      expiringSoon,
-      expiredItems,
-      lowStock,
+      totalInventory: Number(inventoryAgg?.totalInventory ?? 0),
+      expiringSoon: Number(inventoryAgg?.expiringSoon ?? 0),
+      expiredItems: Number(inventoryAgg?.expiredItems ?? 0),
+      lowStock: Number(inventoryAgg?.lowStock ?? 0),
       shoppingListPending: Number(pendingShopping?.total ?? 0),
       unreadNotifications: Number(unreadNotifs?.total ?? 0),
       recentActivity: recentRows.map((r) => ({
@@ -138,7 +125,7 @@ export const dashboardService = {
         createdAt: r.createdAt.toISOString(),
       })),
       timezone: household.timezone,
-      todayLocal: getLocalDateString(household.timezone),
+      todayLocal,
     };
   },
 };

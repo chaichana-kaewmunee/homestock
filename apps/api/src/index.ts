@@ -11,7 +11,9 @@ app.listen(config.apiPort, () => {
   logger.info("HomeStock API server listening", {
     port: config.apiPort,
     nodeEnv: config.nodeEnv,
-    openapi: `http://localhost:${config.apiPort}/openapi`,
+    ...(config.enableOpenapi
+      ? { openapi: `http://localhost:${config.apiPort}/openapi` }
+      : {}),
   });
 });
 

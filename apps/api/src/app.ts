@@ -25,29 +25,37 @@ import { rateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
 import { getWorkerStats } from "./workers/notification-worker";
 
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
+
 export function createApp() {
-  return new Elysia()
-    .use(
-      cors({
-        origin: config.corsOrigins,
-        credentials: true,
-        allowedHeaders: ["Content-Type", "X-Requested-With"],
-        methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      })
-    )
-    .use(
-      openapi({
-        path: "/openapi",
-        documentation: {
-          info: {
-            title: "HomeStock API",
-            version: "1.0.0",
-            description:
-              "Household inventory, expiration tracking, notifications, and shopping list REST API.",
+  const baseApp = new Elysia({
+    serve: { maxRequestBodySize: MAX_REQUEST_BODY_BYTES },
+  }).use(
+    cors({
+      origin: config.corsOrigins,
+      credentials: true,
+      allowedHeaders: ["Content-Type", "X-Requested-With"],
+      methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    })
+  );
+
+  const appWithDocs = config.enableOpenapi
+    ? baseApp.use(
+        openapi({
+          path: "/openapi",
+          documentation: {
+            info: {
+              title: "HomeStock API",
+              version: "1.0.0",
+              description:
+                "Household inventory, expiration tracking, notifications, and shopping list REST API.",
+            },
           },
-        },
-      })
-    )
+        })
+      )
+    : baseApp;
+
+  return appWithDocs
     .onRequest(({ request, set, server }) => {
       const requestId = request.headers.get("x-request-id") ?? randomUUID();
       set.headers["X-Request-Id"] = requestId;
@@ -65,6 +73,18 @@ export function createApp() {
       // Skip CSRF origin check for health endpoints and WS upgrade
       const url = new URL(request.url);
       if (url.pathname.startsWith("/api/")) {
+        const contentLengthHeader = request.headers.get("content-length");
+        if (contentLengthHeader) {
+          const parsedLength = Number(contentLengthHeader);
+          if (Number.isFinite(parsedLength) && parsedLength > MAX_REQUEST_BODY_BYTES) {
+            throw new AppError(
+              "VALIDATION_ERROR",
+              "Request body exceeds maximum allowed size (1 MiB)",
+              413
+            );
+          }
+        }
+
         assertCsrfOrigin(request);
 
         const ip = getClientIp(request, server);
@@ -78,11 +98,21 @@ export function createApp() {
         }
       }
     })
-    .onError(({ error, set, request }) => {
+    .onError(({ code, error, set, request }) => {
       const requestId = request.headers.get("x-request-id") ?? "unknown";
       if (error instanceof AppError) {
         set.status = error.statusCode;
         return fail(error.code, error.message, error.details);
+      }
+
+      if (code === "NOT_FOUND") {
+        set.status = 404;
+        return fail("RESOURCE_NOT_FOUND", "Resource not found");
+      }
+
+      if (code === "VALIDATION") {
+        set.status = 400;
+        return fail("VALIDATION_ERROR", "Invalid request payload or parameters");
       }
 
       logger.error("Unhandled API error", {

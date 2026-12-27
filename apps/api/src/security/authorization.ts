@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { HouseholdRole } from "@homestock/shared";
 import { db } from "../db/client";
-import { householdMembers } from "../db/schema/index";
+import { householdMembers, users } from "../db/schema/index";
 import { AppError } from "../lib/errors";
 
 export type PermissionAction =
@@ -112,10 +112,12 @@ export const authorizationService = {
         role: householdMembers.role,
       })
       .from(householdMembers)
+      .innerJoin(users, eq(householdMembers.userId, users.id))
       .where(
         and(
           eq(householdMembers.householdId, householdId),
-          eq(householdMembers.userId, userId)
+          eq(householdMembers.userId, userId),
+          eq(users.isActive, true)
         )
       )
       .limit(1);

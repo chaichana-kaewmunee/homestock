@@ -38,6 +38,10 @@ const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).default(1),
+  ENABLE_OPENAPI: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === "true")),
 });
 
 export interface AppConfig {
@@ -64,6 +68,7 @@ export interface AppConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   trustProxy: boolean;
   trustProxyHops: number;
+  enableOpenapi: boolean;
 }
 
 function loadConfig(): AppConfig {
@@ -82,6 +87,14 @@ function loadConfig(): AppConfig {
   if (isProduction) {
     if (!process.env.DATABASE_URL) {
       throw new Error("DATABASE_URL is required in production");
+    }
+    if (
+      raw.DATABASE_URL.includes("homestock_dev_password") ||
+      raw.DATABASE_URL.includes("homestock_test_password")
+    ) {
+      throw new Error(
+        "Development/test database credentials cannot be used in production"
+      );
     }
     if (
       !process.env.SESSION_SECRET ||
@@ -133,6 +146,7 @@ function loadConfig(): AppConfig {
     logLevel: raw.LOG_LEVEL,
     trustProxy: raw.TRUST_PROXY,
     trustProxyHops: raw.TRUST_PROXY_HOPS,
+    enableOpenapi: raw.ENABLE_OPENAPI ?? !isProduction,
   };
 }
 

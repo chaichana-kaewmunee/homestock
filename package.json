@@ -10,6 +10,7 @@
     "dev:api": "bun --filter @homestock/api dev",
     "dev:web": "bun --filter @homestock/web dev",
     "build": "bun --filter @homestock/shared build && bun --filter @homestock/api build && bun --filter @homestock/web build",
+    "lint": "biome lint .",
     "typecheck": "bun --filter @homestock/shared typecheck && bun --filter @homestock/api typecheck && bun --filter @homestock/web typecheck",
     "test": "bun --filter @homestock/api test",
     "test:unit": "bun --filter @homestock/api test:unit",
@@ -25,6 +26,7 @@
     "db:seed": "bun --filter @homestock/api db:seed"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "typescript": "^5.9.3"
   },
