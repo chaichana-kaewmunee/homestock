@@ -8,6 +8,7 @@ import {
   households,
   inventoryItems,
   inventoryMovements,
+  notificationReads,
   notifications,
   shoppingListItems,
   users,
@@ -71,10 +72,18 @@ export const dashboardService = {
     const [unreadNotifs] = await db
       .select({ total: count() })
       .from(notifications)
+      .leftJoin(
+        notificationReads,
+        and(
+          eq(notificationReads.householdId, notifications.householdId),
+          eq(notificationReads.notificationId, notifications.id),
+          eq(notificationReads.userId, userId)
+        )
+      )
       .where(
         and(
           eq(notifications.householdId, householdId),
-          eq(notifications.isRead, false)
+          isNull(notificationReads.id)
         )
       );
 

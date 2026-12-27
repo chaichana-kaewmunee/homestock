@@ -325,7 +325,38 @@ export const notifications = pgTable(
   ]
 );
 
-// 10. notification_preferences
+// 10. notification_reads (per-user read state for household notifications)
+export const notificationReads = pgTable(
+  "notification_reads",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id, { onDelete: "cascade" }),
+    notificationId: uuid("notification_id").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("notification_reads_notification_user_unique").on(
+      table.notificationId,
+      table.userId
+    ),
+    foreignKey({
+      name: "notification_reads_household_notification_fk",
+      columns: [table.householdId, table.notificationId],
+      foreignColumns: [notifications.householdId, notifications.id],
+    }).onDelete("cascade"),
+    index("notification_reads_household_user_idx").on(
+      table.householdId,
+      table.userId
+    ),
+  ]
+);
+
+// 11. notification_preferences
 export const notificationPreferences = pgTable(
   "notification_preferences",
   {

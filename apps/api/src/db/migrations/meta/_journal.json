@@ -8,6 +8,13 @@
       "when": 1798341275971,
       "tag": "0000_third_bruce_banner",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798370298820,
+      "tag": "0001_brainy_malice",
+      "breakpoints": true
     }
   ]
 }

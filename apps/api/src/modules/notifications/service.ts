@@ -1,12 +1,15 @@
-import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import type { NotificationDTO } from "@homestock/shared";
 import { db } from "../../db/client";
-import { notifications } from "../../db/schema/index";
+import { notificationReads, notifications } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
 import { authorizationService } from "../../security/authorization";
 import { wsHub } from "../../websocket/hub";
 
-function toDTO(row: typeof notifications.$inferSelect): NotificationDTO {
+function toDTO(
+  row: typeof notifications.$inferSelect,
+  readAt: Date | null
+): NotificationDTO {
   return {
     id: row.id,
     householdId: row.householdId,
@@ -14,8 +17,8 @@ function toDTO(row: typeof notifications.$inferSelect): NotificationDTO {
     type: row.type,
     title: row.title,
     message: row.message,
-    isRead: row.isRead,
-    readAt: row.readAt ? row.readAt.toISOString() : null,
+    isRead: readAt !== null,
+    readAt: readAt ? readAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -41,8 +44,19 @@ export const notificationService = {
       .where(eq(notifications.householdId, householdId));
 
     const rows = await db
-      .select()
+      .select({
+        notification: notifications,
+        userReadAt: notificationReads.readAt,
+      })
       .from(notifications)
+      .leftJoin(
+        notificationReads,
+        and(
+          eq(notificationReads.householdId, notifications.householdId),
+          eq(notificationReads.notificationId, notifications.id),
+          eq(notificationReads.userId, userId)
+        )
+      )
       .where(eq(notifications.householdId, householdId))
       .orderBy(desc(notifications.createdAt))
       .limit(pageSize)
@@ -50,7 +64,7 @@ export const notificationService = {
 
     return {
       total: Number(totalRow?.total ?? 0),
-      items: rows.map(toDTO),
+      items: rows.map((r) => toDTO(r.notification, r.userReadAt ?? null)),
     };
   },
 
@@ -65,25 +79,50 @@ export const notificationService = {
       "notifications:view"
     );
 
-    const [updated] = await db
-      .update(notifications)
-      .set({ isRead: true, readAt: new Date() })
+    const [notif] = await db
+      .select()
+      .from(notifications)
       .where(
         and(
           eq(notifications.id, notificationId),
           eq(notifications.householdId, householdId)
         )
       )
-      .returning();
+      .limit(1);
 
-    if (!updated) throw AppError.notFound("Notification not found");
+    if (!notif) throw AppError.notFound("Notification not found");
+
+    const now = new Date();
+    await db
+      .insert(notificationReads)
+      .values({
+        householdId,
+        notificationId: notif.id,
+        userId,
+        readAt: now,
+      })
+      .onConflictDoNothing({
+        target: [notificationReads.notificationId, notificationReads.userId],
+      });
+
+    const [readRow] = await db
+      .select({ readAt: notificationReads.readAt })
+      .from(notificationReads)
+      .where(
+        and(
+          eq(notificationReads.notificationId, notif.id),
+          eq(notificationReads.userId, userId)
+        )
+      )
+      .limit(1);
 
     wsHub.publishToHousehold(householdId, "notification.updated", {
-      notificationId: updated.id,
+      notificationId: notif.id,
+      userId,
       isRead: true,
     });
 
-    return toDTO(updated);
+    return toDTO(notif, readRow?.readAt ?? now);
   },
 
   async markAllRead(householdId: string, userId: string): Promise<number> {
@@ -93,24 +132,25 @@ export const notificationService = {
       "notifications:view"
     );
 
-    const updated = await db
-      .update(notifications)
-      .set({ isRead: true, readAt: new Date() })
-      .where(
-        and(
-          eq(notifications.householdId, householdId),
-          eq(notifications.isRead, false),
-          isNull(notifications.readAt)
-        )
-      )
-      .returning({ id: notifications.id });
+    const inserted = await db.execute<{ id: string }>(sql`
+      INSERT INTO notification_reads (household_id, notification_id, user_id, read_at)
+      SELECT n.household_id, n.id, ${userId}, NOW()
+      FROM notifications n
+      LEFT JOIN notification_reads nr
+        ON nr.notification_id = n.id AND nr.user_id = ${userId}
+      WHERE n.household_id = ${householdId}
+        AND nr.id IS NULL
+      ON CONFLICT (notification_id, user_id) DO NOTHING
+      RETURNING id
+    `);
 
-    if (updated.length > 0) {
+    if (inserted.length > 0) {
       wsHub.publishToHousehold(householdId, "notification.updated", {
+        userId,
         allRead: true,
       });
     }
 
-    return updated.length;
+    return inserted.length;
   },
 };

@@ -14,6 +14,7 @@ import {
   users,
 } from "../../src/db/schema/index";
 import { dashboardService } from "../../src/modules/dashboard/service";
+import { notificationService } from "../../src/modules/notifications/service";
 import { authService } from "../../src/modules/auth/service";
 import { escapeLikePattern, inventoryService } from "../../src/modules/inventory/service";
 import { authorizationService } from "../../src/security/authorization";
@@ -384,5 +385,59 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
     const elapsedMs = performance.now() - start;
     // Argon2id verification takes significantly longer than a fast DB lookup (<5ms)
     expect(elapsedMs).toBeGreaterThan(50);
+  });
+
+  it("tracks per-user notification read state independently without affecting other members", async () => {
+    const [memberB] = await db
+      .insert(users)
+      .values({
+        name: "Reader B",
+        email: `reader-b-${suffix}@example.com`,
+        passwordHash: "hash",
+        isActive: true,
+      })
+      .returning();
+
+    await db.insert(householdMembers).values({
+      householdId: householdAId,
+      userId: memberB!.id,
+      role: "member",
+    });
+
+    const [notif] = await db
+      .insert(notifications)
+      .values({
+        householdId: householdAId,
+        type: "low_stock",
+        title: `Per-user alert ${suffix}`,
+        message: "Only User A reads this first",
+        idempotencyKey: `per-user-${suffix}`,
+      })
+      .returning();
+
+    // User A marks the notification read twice (idempotent)
+    await notificationService.markRead(householdAId, notif!.id, userId);
+    const repeatRead = await notificationService.markRead(
+      householdAId,
+      notif!.id,
+      userId
+    );
+    expect(repeatRead.isRead).toBe(true);
+
+    // User A sees it as read; User B still sees it as unread
+    const listA = await notificationService.list(householdAId, userId, 1, 20);
+    const listB = await notificationService.list(householdAId, memberB!.id, 1, 20);
+    expect(listA.items.find((n) => n.id === notif!.id)?.isRead).toBe(true);
+    expect(listB.items.find((n) => n.id === notif!.id)?.isRead).toBe(false);
+
+    // Dashboard unread count matches per user
+    const dashB = await dashboardService.getSummary(householdAId, memberB!.id);
+    expect(dashB.unreadNotifications).toBeGreaterThanOrEqual(1);
+
+    // User B calls markAllRead and now sees 0 unread
+    const marked = await notificationService.markAllRead(householdAId, memberB!.id);
+    expect(marked).toBeGreaterThanOrEqual(1);
+    const dashBAfter = await dashboardService.getSummary(householdAId, memberB!.id);
+    expect(dashBAfter.unreadNotifications).toBe(0);
   });
 });
