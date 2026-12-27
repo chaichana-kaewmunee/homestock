@@ -244,6 +244,19 @@ export const householdService = {
     );
 
     const updated = await db.transaction(async (tx) => {
+      // Serialize membership role mutations per household to prevent write-skew
+      // where two owners concurrently demote each other under READ COMMITTED.
+      const [lockedHousehold] = await tx
+        .select({ id: households.id })
+        .from(households)
+        .where(eq(households.id, householdId))
+        .for("update")
+        .limit(1);
+
+      if (!lockedHousehold) {
+        throw AppError.notFound("Household not found");
+      }
+
       const [target] = await tx
         .select()
         .from(householdMembers)
@@ -349,6 +362,19 @@ export const householdService = {
     );
 
     await db.transaction(async (tx) => {
+      // Serialize membership removal per household to prevent write-skew
+      // where two owners concurrently remove each other under READ COMMITTED.
+      const [lockedHousehold] = await tx
+        .select({ id: households.id })
+        .from(households)
+        .where(eq(households.id, householdId))
+        .for("update")
+        .limit(1);
+
+      if (!lockedHousehold) {
+        throw AppError.notFound("Household not found");
+      }
+
       const [target] = await tx
         .select()
         .from(householdMembers)
@@ -391,6 +417,8 @@ export const householdService = {
         );
     });
 
+    wsHub.unsubscribeUserFromHousehold(targetUserId, householdId);
+
     await auditLogService.record({
       householdId,
       actorUserId,
@@ -401,7 +429,6 @@ export const householdService = {
       userAgent: meta.userAgent,
     });
 
-    wsHub.unsubscribeUserFromHousehold(targetUserId, householdId);
     wsHub.publishToHousehold(householdId, "household.member.updated", {
       userId: targetUserId,
       removed: true,

@@ -25,6 +25,7 @@
     "db:seed": "bun --filter @homestock/api db:seed"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "typescript": "^5.9.3"
   },
   "overrides": {

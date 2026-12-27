@@ -1,15 +1,20 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { checkDatabaseHealth, db } from "../../src/db/client";
 import {
   householdMembers,
   households,
   inventoryItems,
   inventoryMovements,
+  notificationPreferences,
+  notifications,
   users,
 } from "../../src/db/schema/index";
+import { AppError } from "../../src/lib/errors";
+import { householdService } from "../../src/modules/households/service";
 import { inventoryService } from "../../src/modules/inventory/service";
 import { invitationService } from "../../src/modules/invitations/service";
+import { generateHouseholdNotifications } from "../../src/workers/notification-worker";
 
 const dbAvailable = await checkDatabaseHealth();
 
@@ -132,5 +137,208 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
 
     expect(fulfilled).toBe(1);
     expect(rejected).toBe(4);
+  });
+
+  it("AUD-BUG-01: prevents write-skew orphan household when 2 owners concurrently demote each other", async () => {
+    const hash = await Bun.password.hash("TestPass1!", { algorithm: "argon2id" });
+    const [o1, o2] = await db
+      .insert(users)
+      .values([
+        { name: "Co-Owner 1", email: `co1-${suffix}@test.local`, passwordHash: hash },
+        { name: "Co-Owner 2", email: `co2-${suffix}@test.local`, passwordHash: hash },
+      ])
+      .returning();
+    const [hh] = await db
+      .insert(households)
+      .values({ name: `DualOwnerDemote ${suffix}`, createdBy: o1!.id })
+      .returning();
+
+    try {
+      await db.insert(householdMembers).values([
+        { householdId: hh!.id, userId: o1!.id, role: "owner" },
+        { householdId: hh!.id, userId: o2!.id, role: "owner" },
+      ]);
+
+      const meta = { ipAddress: "127.0.0.1", userAgent: "bun-test" };
+      const results = await Promise.allSettled([
+        householdService.updateMemberRole(hh!.id, o1!.id, o2!.id, "member", meta),
+        householdService.updateMemberRole(hh!.id, o2!.id, o1!.id, "member", meta),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected"
+      );
+
+      expect(fulfilled.length).toBe(1);
+      expect(rejected.length).toBe(1);
+      expect(rejected[0]?.reason).toBeInstanceOf(AppError);
+      expect((rejected[0]?.reason as AppError).statusCode).toBe(409);
+
+      const remainingOwners = await db
+        .select()
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, hh!.id),
+            eq(householdMembers.role, "owner")
+          )
+        );
+      expect(remainingOwners.length).toBe(1);
+    } finally {
+      await db.delete(households).where(eq(households.id, hh!.id));
+      await db.delete(users).where(eq(users.id, o1!.id));
+      await db.delete(users).where(eq(users.id, o2!.id));
+    }
+  });
+
+  it("AUD-BUG-01: prevents write-skew orphan household when 2 owners concurrently remove each other", async () => {
+    const hash = await Bun.password.hash("TestPass1!", { algorithm: "argon2id" });
+    const [o1, o2] = await db
+      .insert(users)
+      .values([
+        { name: "Rem-Owner 1", email: `ro1-${suffix}@test.local`, passwordHash: hash },
+        { name: "Rem-Owner 2", email: `ro2-${suffix}@test.local`, passwordHash: hash },
+      ])
+      .returning();
+    const [hh] = await db
+      .insert(households)
+      .values({ name: `DualOwnerRemove ${suffix}`, createdBy: o1!.id })
+      .returning();
+
+    try {
+      await db.insert(householdMembers).values([
+        { householdId: hh!.id, userId: o1!.id, role: "owner" },
+        { householdId: hh!.id, userId: o2!.id, role: "owner" },
+      ]);
+
+      const meta = { ipAddress: "127.0.0.1", userAgent: "bun-test" };
+      const results = await Promise.allSettled([
+        householdService.removeMember(hh!.id, o1!.id, o2!.id, meta),
+        householdService.removeMember(hh!.id, o2!.id, o1!.id, meta),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected"
+      );
+
+      expect(fulfilled.length).toBe(1);
+      expect(rejected.length).toBe(1);
+      expect((rejected[0]?.reason as AppError).statusCode).toBe(409);
+
+      const remainingOwners = await db
+        .select()
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, hh!.id),
+            eq(householdMembers.role, "owner")
+          )
+        );
+      expect(remainingOwners.length).toBe(1);
+    } finally {
+      await db.delete(households).where(eq(households.id, hh!.id));
+      await db.delete(users).where(eq(users.id, o1!.id));
+      await db.delete(users).where(eq(users.id, o2!.id));
+    }
+  });
+
+  it("AUD-BUG-02: one member disabling notifications does not silence other members with default (missing) preferences row", async () => {
+    const hash = await Bun.password.hash("TestPass1!", { algorithm: "argon2id" });
+    const [uDefault, uOptOut] = await db
+      .insert(users)
+      .values([
+        { name: "Default User", email: `np-def-${suffix}@test.local`, passwordHash: hash },
+        { name: "OptOut User", email: `np-opt-${suffix}@test.local`, passwordHash: hash },
+      ])
+      .returning();
+    const [hh] = await db
+      .insert(households)
+      .values({ name: `NotifPrefHome ${suffix}`, timezone: "UTC", createdBy: uDefault!.id })
+      .returning();
+
+    try {
+      await db.insert(householdMembers).values([
+        { householdId: hh!.id, userId: uDefault!.id, role: "owner" },
+        { householdId: hh!.id, userId: uOptOut!.id, role: "member" },
+      ]);
+
+      // Only uOptOut creates a preferences row and disables EVERYTHING; uDefault has NO row (defaults to true)
+      await db.insert(notificationPreferences).values({
+        householdId: hh!.id,
+        userId: uOptOut!.id,
+        expiringSoonEnabled: false,
+        expiredEnabled: false,
+        lowStockEnabled: false,
+      });
+
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const [expiredItem] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId: hh!.id,
+          name: "Expired Yogurt",
+          location: "Fridge",
+          quantity: "1.000",
+          unit: "cup",
+          lowStockThreshold: "2.000",
+          expiryDate: yesterday,
+        })
+        .returning();
+
+      await generateHouseholdNotifications();
+
+      const generated = await db
+        .select()
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.householdId, hh!.id),
+            eq(notifications.inventoryItemId, expiredItem!.id)
+          )
+        );
+      // Both 'expired' and 'low_stock' notifications must be generated for uDefault!
+      expect(generated.length).toBe(2);
+
+      // Now if uDefault ALSO explicitly disables all preferences, new items generate 0 notifications
+      await db.insert(notificationPreferences).values({
+        householdId: hh!.id,
+        userId: uDefault!.id,
+        expiringSoonEnabled: false,
+        expiredEnabled: false,
+        lowStockEnabled: false,
+      });
+
+      const [secondItem] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId: hh!.id,
+          name: "Muted Cheese",
+          location: "Fridge",
+          quantity: "1.000",
+          unit: "pack",
+          lowStockThreshold: "2.000",
+          expiryDate: yesterday,
+        })
+        .returning();
+
+      await generateHouseholdNotifications();
+
+      const mutedGenerated = await db
+        .select()
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.householdId, hh!.id),
+            eq(notifications.inventoryItemId, secondItem!.id)
+          )
+        );
+      expect(mutedGenerated.length).toBe(0);
+    } finally {
+      await db.delete(households).where(eq(households.id, hh!.id));
+      await db.delete(users).where(eq(users.id, uDefault!.id));
+      await db.delete(users).where(eq(users.id, uOptOut!.id));
+    }
   });
 });

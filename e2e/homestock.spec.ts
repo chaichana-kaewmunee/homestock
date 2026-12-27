@@ -2,8 +2,24 @@ import { expect, test } from "@playwright/test";
 
 const uid = () => `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
-test.describe("HomeStock E2E — Full Critical User Journeys", () => {
-  test("1-8: Register, create household, inventory CRUD & expiry, dashboard, shopping list, notifications", async ({
+test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
+  test("Error handling: rejects invalid login credentials and protects routes", async ({
+    page,
+  }) => {
+    // Unauthenticated root redirects to /login
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login/);
+
+    // Invalid credentials show accessible error alert
+    await page.getByLabel("Email").fill(`nonexistent-${uid()}@homestock.local`);
+    await page.getByLabel("Password").fill("WrongPass123!");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Invalid email or password"
+    );
+  });
+
+  test("Happy path & error cases: register, create household, inventory CRUD, expiry, adjust, archive confirmation, dashboard, notifications, shopping list, logout", async ({
     page,
   }) => {
     const id = uid();
@@ -20,92 +36,239 @@ test.describe("HomeStock E2E — Full Critical User Journeys", () => {
     await expect(page).toHaveURL(/\/households/);
     await page.getByLabel("Household name").fill(`E2E Home ${id}`);
     await page.getByRole("button", { name: "Create household" }).click();
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Dashboard" })
+    ).toBeVisible();
 
-    // 4 & 5. Inventory CRUD & Expiry
+    // 3. Create Inventory Item with Tomorrow Expiry Date
     await page.getByRole("link", { name: "Add item" }).click();
     await page.getByLabel("Item name").fill("Organic Milk");
+    await page.getByLabel("Storage location").fill("Fridge");
     await page.getByLabel("Initial quantity").fill("2");
     await page.getByLabel("Unit").fill("L");
-    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     await page.getByLabel("Expiry date").fill(tomorrow);
     await page.getByRole("button", { name: "Create item" }).click();
-    await expect(page.getByRole("heading", { name: "Organic Milk" })).toBeVisible();
+
+    await expect(
+      page.getByRole("heading", { name: "Organic Milk" })
+    ).toBeVisible();
     await expect(page.getByText(/Expiring/)).toBeVisible();
+    await expect(page.getByText("2 L")).toBeVisible();
 
-    // Adjust quantity
+    // 4. Negative business rule check: cannot consume more than available stock (3 > 2)
     await page.getByRole("button", { name: "Adjust quantity" }).click();
+    await page.getByLabel("Amount").fill("3");
+    await page.getByRole("button", { name: "Update quantity" }).click();
+    await expect(page.getByRole("alert")).toContainText(
+      "Cannot reduce quantity below 0"
+    );
+
+    // 5. Valid quantity adjustment (consume 1 -> remaining 1 L)
     await page.getByLabel("Amount").fill("1");
-    await page.getByRole("button", { name: "Apply" }).click();
-    await expect(page.getByText("1 L")).toBeVisible();
+    await page.getByRole("button", { name: "Update quantity" }).click();
+    await expect(page.getByText("1 L", { exact: true })).toBeVisible();
 
-    // 6. Dashboard reflects updated inventory
+    // 6. Dashboard reflects updated inventory & Needs attention banner
     await page.getByRole("link", { name: "Dashboard" }).click();
-    await expect(page.getByText("Total Inventory")).toBeVisible();
-    await expect(page.getByText("Expiring Soon")).toBeVisible();
+    await expect(page.getByText("Total items")).toBeVisible();
+    await expect(page.getByText("Expiring soon", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Needs attention in your pantry")
+    ).toBeVisible();
 
-    // 7. Notifications page loads and preferences toggle
-    await page.getByRole("link", { name: "Notifications" }).click();
-    await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+    // 7. Inventory list search + Archive via ConfirmDialog
+    await page.getByRole("link", { name: "Inventory" }).click();
+    await page.getByLabel("Search inventory").fill("Organic");
+    await expect(
+      page.getByRole("table").getByRole("link", { name: "Organic Milk" })
+    ).toBeVisible();
+    await page
+      .getByRole("table")
+      .getByRole("link", { name: "Organic Milk" })
+      .click();
+    await page.getByRole("button", { name: "Archive" }).click();
+    await expect(page.getByRole("dialog")).toContainText(
+      'Archive "Organic Milk"?'
+    );
+    await page.getByRole("button", { name: "Archive item" }).click();
+    await expect(page).toHaveURL(/\/inventory$/);
 
-    // 8. Shopping list CRUD
-    await page.getByRole("link", { name: "Shopping List" }).click();
-    await page.getByLabel("Item").fill("Eggs");
+    // 8. Notifications page & preference toggle
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Notifications" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Notifications" })
+    ).toBeVisible();
+    const lowStockCheckbox = page.getByRole("checkbox", { name: "Low stock" });
+    await expect(lowStockCheckbox).toBeChecked();
+    await lowStockCheckbox.click();
+    await expect(lowStockCheckbox).not.toBeChecked();
+
+    // 9. Shopping list add, check, delete
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Shopping list" })
+      .click();
+    await page.getByLabel("Item").fill("Free-range Eggs");
     await page.getByRole("button", { name: "Add" }).click();
-    await expect(page.getByText("Eggs")).toBeVisible();
+    await expect(page.getByText("Free-range Eggs")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Mark Free-range Eggs as purchased" })
+      .click();
+    await page
+      .getByRole("button", { name: "Delete Free-range Eggs" })
+      .click();
+    await expect(page.getByText("Free-range Eggs")).toHaveCount(0);
+
+    // 10. Sign out & verify session revoked
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login/);
   });
 
-  test("3, 9, 10: Invitation membership, role restrictions, and cross-household isolation", async ({
+  test("Multi-user authorization & tenant isolation: invitation single-use, RBAC enforcement, and real cross-household denial", async ({
     browser,
   }) => {
     const id = uid();
     const ownerCtx = await browser.newContext();
     const memberCtx = await browser.newContext();
+    const outsiderCtx = await browser.newContext();
     const ownerPage = await ownerCtx.newPage();
     const memberPage = await memberCtx.newPage();
+    const outsiderPage = await outsiderCtx.newPage();
 
-    // Owner registers & creates household
-    await ownerPage.goto("/register");
-    await ownerPage.getByLabel("Full name").fill("Owner A");
-    await ownerPage.getByLabel("Email").fill(`owner-a-${id}@homestock.local`);
-    await ownerPage.getByLabel("Password").fill("StrongPass1!");
-    await ownerPage.getByRole("button", { name: "Create account" }).click();
-    await ownerPage.getByLabel("Household name").fill(`Home A ${id}`);
-    await ownerPage.getByRole("button", { name: "Create household" }).click();
-    await expect(ownerPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    try {
+      // Owner A registers & creates Household A
+      await ownerPage.goto("/register");
+      await ownerPage.getByLabel("Full name").fill("Owner A");
+      await ownerPage.getByLabel("Email").fill(`owner-a-${id}@homestock.local`);
+      await ownerPage.getByLabel("Password").fill("StrongPass1!");
+      await ownerPage.getByRole("button", { name: "Create account" }).click();
+      await ownerPage.getByLabel("Household name").fill(`Home A ${id}`);
+      await ownerPage.getByRole("button", { name: "Create household" }).click();
+      await expect(
+        ownerPage.getByRole("heading", { name: "Dashboard" })
+      ).toBeVisible();
 
-    // Owner invites Member
-    const memberEmail = `member-a-${id}@homestock.local`;
-    await ownerPage.getByRole("link", { name: "Members" }).click();
-    await ownerPage.getByLabel("Email address").fill(memberEmail);
-    await ownerPage.getByRole("button", { name: "Send invite" }).click();
-    const tokenAlert = ownerPage.getByRole("alert");
-    await expect(tokenAlert).toContainText("one-time token:");
-    const alertText = (await tokenAlert.textContent()) ?? "";
-    const inviteToken = alertText.split("one-time token:")[1]?.trim() ?? "";
+      // Extract real Household A UUID from API
+      const householdAId = await ownerPage.evaluate(async () => {
+        const res = await fetch("/api/households", { credentials: "include" });
+        const json = (await res.json()) as { data: Array<{ id: string }> };
+        return json.data[0]?.id ?? "";
+      });
+      expect(householdAId).toMatch(/^[0-9a-f-]{36}$/);
 
-    // Member registers & accepts invite
-    await memberPage.goto("/register");
-    await memberPage.getByLabel("Full name").fill("Member A");
-    await memberPage.getByLabel("Email").fill(memberEmail);
-    await memberPage.getByLabel("Password").fill("StrongPass1!");
-    await memberPage.getByRole("button", { name: "Create account" }).click();
-    await memberPage.getByLabel("Invitation token").fill(inviteToken);
-    await memberPage.getByRole("button", { name: "Accept invitation" }).click();
-    await expect(memberPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+      // Owner A invites Member B
+      const memberEmail = `member-a-${id}@homestock.local`;
+      await ownerPage.getByRole("link", { name: "Members" }).click();
+      await ownerPage.getByLabel("Email address").fill(memberEmail);
+      await ownerPage.getByRole("button", { name: "Send invite" }).click();
+      const tokenAlert = ownerPage.getByRole("alert");
+      await expect(tokenAlert).toContainText("one-time token:");
+      const alertText = (await tokenAlert.textContent()) ?? "";
+      const inviteToken = alertText.split("one-time token:")[1]?.trim() ?? "";
+      expect(inviteToken.length).toBeGreaterThan(20);
 
-    // Role restriction: Member cannot see Invite Member form
-    await memberPage.getByRole("link", { name: "Members" }).click();
-    await expect(memberPage.getByText("Invite Member")).toHaveCount(0);
+      // Outsider C registers & creates Household B — attempts to steal Member B's invite token (email mismatch -> 403)
+      await outsiderPage.goto("/register");
+      await outsiderPage.getByLabel("Full name").fill("Outsider C");
+      await outsiderPage
+        .getByLabel("Email")
+        .fill(`outsider-c-${id}@homestock.local`);
+      await outsiderPage.getByLabel("Password").fill("StrongPass1!");
+      await outsiderPage
+        .getByRole("button", { name: "Create account" })
+        .click();
+      await outsiderPage.getByLabel("Invitation token").fill(inviteToken);
+      await outsiderPage
+        .getByRole("button", { name: "Accept invitation" })
+        .click();
+      await expect(outsiderPage.getByRole("alert")).toContainText(
+        "different email address"
+      );
 
-    // Cross-household API denial verified from browser session context
-    const status = await memberPage.evaluate(async () => {
-      const res = await fetch("/api/households/00000000-0000-0000-0000-000000000000");
-      return res.status;
-    });
-    expect(status).toBe(404);
+      // Outsider C creates their own Household B
+      await outsiderPage.getByLabel("Household name").fill(`Home B ${id}`);
+      await outsiderPage
+        .getByRole("button", { name: "Create household" })
+        .click();
+      await expect(
+        outsiderPage.getByRole("heading", { name: "Dashboard" })
+      ).toBeVisible();
 
-    await ownerCtx.close();
-    await memberCtx.close();
+      // Member B registers & accepts their valid invitation
+      await memberPage.goto("/register");
+      await memberPage.getByLabel("Full name").fill("Member B");
+      await memberPage.getByLabel("Email").fill(memberEmail);
+      await memberPage.getByLabel("Password").fill("StrongPass1!");
+      await memberPage.getByRole("button", { name: "Create account" }).click();
+      await memberPage.getByLabel("Invitation token").fill(inviteToken);
+      await memberPage
+        .getByRole("button", { name: "Accept invitation" })
+        .click();
+      await expect(
+        memberPage.getByRole("heading", { name: "Dashboard" })
+      ).toBeVisible();
+
+      // Replaying the consumed single-use token is rejected with 409
+      const replayStatus = await memberPage.evaluate(async (tok) => {
+        const res = await fetch("/api/invitations/accept", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          credentials: "include",
+          body: JSON.stringify({ token: tok }),
+        });
+        return res.status;
+      }, inviteToken);
+      expect(replayStatus).toBe(409);
+
+      // RBAC UI & backend check: Member B has no Invite form and receives 403 on admin endpoints
+      await memberPage.getByRole("link", { name: "Members" }).click();
+      await expect(memberPage.getByText("Invite Member")).toHaveCount(0);
+      const memberForbiddenStatus = await memberPage.evaluate(async (hhId) => {
+        const res = await fetch(`/api/households/${hhId}/audit-logs`, {
+          credentials: "include",
+        });
+        return res.status;
+      }, householdAId);
+      expect(memberForbiddenStatus).toBe(403);
+
+      // Real Cross-Household Access Denial: Outsider C attempting to read or mutate Household A receives 404
+      const crossTenantResults = await outsiderPage.evaluate(async (hhId) => {
+        const getHh = await fetch(`/api/households/${hhId}`, {
+          credentials: "include",
+        });
+        const getInv = await fetch(`/api/households/${hhId}/inventory`, {
+          credentials: "include",
+        });
+        const postItem = await fetch(`/api/households/${hhId}/inventory`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          credentials: "include",
+          body: JSON.stringify({
+            name: "Intruder Item",
+            location: "Pantry",
+            quantity: 1,
+            unit: "pcs",
+          }),
+        });
+        return [getHh.status, getInv.status, postItem.status];
+      }, householdAId);
+      expect(crossTenantResults).toEqual([404, 404, 404]);
+    } finally {
+      await ownerCtx.close();
+      await memberCtx.close();
+      await outsiderCtx.close();
+    }
   });
 });

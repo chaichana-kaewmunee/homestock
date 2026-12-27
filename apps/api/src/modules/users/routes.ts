@@ -14,7 +14,7 @@ export const userRoutes = new Elysia({ prefix: "/api/users", tags: ["Users"] })
     const auth = await requireAuth(request);
     return ok({ user: auth.user });
   })
-  .patch("/me", async ({ body, request }) => {
+  .patch("/me", async ({ body, request, server }) => {
     const auth = await requireAuth(request);
     const parsed = updateProfileSchema.safeParse(body);
     if (!parsed.success) {
@@ -29,11 +29,11 @@ export const userRoutes = new Elysia({ prefix: "/api/users", tags: ["Users"] })
     const user = await userService.updateProfile(
       auth.user.id,
       parsed.data.name,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok({ user });
   })
-  .post("/me/password", async ({ body, request, set }) => {
+  .post("/me/password", async ({ body, request, set, server }) => {
     const auth = await requireAuth(request);
     const parsed = changePasswordSchema.safeParse(body);
     if (!parsed.success) {
@@ -49,7 +49,7 @@ export const userRoutes = new Elysia({ prefix: "/api/users", tags: ["Users"] })
       auth.user.id,
       parsed.data.currentPassword,
       parsed.data.newPassword,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     set.headers["Set-Cookie"] = buildSessionSetCookie(newSessionToken);
     return ok({ passwordChanged: true });

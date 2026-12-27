@@ -56,7 +56,7 @@ export const inventoryRoutes = new Elysia({
     );
     return ok(locations);
   })
-  .post("/", async ({ params, body, request, set }) => {
+  .post("/", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const parsed = createInventoryItemSchema.safeParse(body);
@@ -73,7 +73,7 @@ export const inventoryRoutes = new Elysia({
       householdId,
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     set.status = 201;
     return ok(item);
@@ -89,7 +89,7 @@ export const inventoryRoutes = new Elysia({
     );
     return ok(item);
   })
-  .patch("/:itemId", async ({ params, body, request }) => {
+  .patch("/:itemId", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -108,11 +108,11 @@ export const inventoryRoutes = new Elysia({
       itemId,
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(item);
   })
-  .post("/:itemId/adjust", async ({ params, body, request }) => {
+  .post("/:itemId/adjust", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -138,11 +138,11 @@ export const inventoryRoutes = new Elysia({
         quantityChange: parsed.data.quantityChange,
         reason: parsed.data.reason,
       },
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(item);
   })
-  .post("/:itemId/consume", async ({ params, body, request }) => {
+  .post("/:itemId/consume", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -165,11 +165,11 @@ export const inventoryRoutes = new Elysia({
         quantityChange: -parsed.data.quantity,
         reason: parsed.data.reason ?? "Consumed",
       },
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(item);
   })
-  .delete("/:itemId", async ({ params, request }) => {
+  .delete("/:itemId", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -177,11 +177,11 @@ export const inventoryRoutes = new Elysia({
       householdId,
       itemId,
       auth.user.id,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok({ archived: true });
   })
-  .post("/:itemId/restore", async ({ params, request }) => {
+  .post("/:itemId/restore", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -189,7 +189,7 @@ export const inventoryRoutes = new Elysia({
       householdId,
       itemId,
       auth.user.id,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(item);
   });

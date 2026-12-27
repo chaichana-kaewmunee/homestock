@@ -37,6 +37,7 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).default(1),
 });
 
 export interface AppConfig {
@@ -62,6 +63,7 @@ export interface AppConfig {
   notificationLockTimeoutMs: number;
   logLevel: "debug" | "info" | "warn" | "error";
   trustProxy: boolean;
+  trustProxyHops: number;
 }
 
 function loadConfig(): AppConfig {
@@ -130,6 +132,7 @@ function loadConfig(): AppConfig {
     notificationLockTimeoutMs: raw.NOTIFICATION_LOCK_TIMEOUT,
     logLevel: raw.LOG_LEVEL,
     trustProxy: raw.TRUST_PROXY,
+    trustProxyHops: raw.TRUST_PROXY_HOPS,
   };
 }
 

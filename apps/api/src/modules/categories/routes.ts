@@ -25,7 +25,7 @@ export const categoryRoutes = new Elysia({
     const items = await categoryService.list(householdId, auth.user.id);
     return ok(items);
   })
-  .post("/", async ({ params, body, request, set }) => {
+  .post("/", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const parsed = createCategorySchema.safeParse(body);
@@ -42,12 +42,12 @@ export const categoryRoutes = new Elysia({
       householdId,
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     set.status = 201;
     return ok(created);
   })
-  .patch("/:categoryId", async ({ params, body, request }) => {
+  .patch("/:categoryId", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const categoryId = parseUuid(params.categoryId, "categoryId");
@@ -66,11 +66,11 @@ export const categoryRoutes = new Elysia({
       categoryId,
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(updated);
   })
-  .delete("/:categoryId", async ({ params, request }) => {
+  .delete("/:categoryId", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const categoryId = parseUuid(params.categoryId, "categoryId");
@@ -78,7 +78,7 @@ export const categoryRoutes = new Elysia({
       householdId,
       categoryId,
       auth.user.id,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok({ deleted: true });
   });

@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import type { UserDTO } from "@homestock/shared";
 import { config } from "../config/env";
@@ -11,27 +12,90 @@ export interface AuthenticatedContext {
   sessionId: string;
 }
 
-export function getClientIp(request: Request): string {
-  if (config.trustProxy) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    if (forwarded) {
-      const hops = forwarded
-        .split(",")
-        .map((h) => h.trim())
-        .filter((h) => h.length > 0);
-      // Rightmost hop is appended by the trusted reverse proxy
-      const last = hops[hops.length - 1];
-      if (last) return last;
-    }
-  }
-  return "direct";
+export interface IpResolvableServer {
+  requestIP(request: Request): { address: string } | null;
 }
 
-export function getRequestMeta(request: Request): {
+export interface ProxyTrustConfig {
+  trustProxy: boolean;
+  trustProxyHops: number;
+}
+
+export function normalizeIpToken(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+
+  let candidate = trimmed;
+  // Bracketed IPv6 with optional port: [2001:db8::1]:54321
+  if (candidate.startsWith("[")) {
+    const closeIdx = candidate.indexOf("]");
+    if (closeIdx === -1) return null;
+    candidate = candidate.slice(1, closeIdx);
+  } else if (isIP(candidate) === 0) {
+    // IPv4 with port: 203.0.113.10:54321
+    const lastColon = candidate.lastIndexOf(":");
+    if (lastColon > 0 && candidate.indexOf(":") === lastColon) {
+      candidate = candidate.slice(0, lastColon);
+    }
+  }
+
+  if (candidate.toLowerCase().startsWith("::ffff:")) {
+    const mappedV4 = candidate.slice(7);
+    if (isIP(mappedV4) === 4) {
+      return mappedV4;
+    }
+  }
+
+  return isIP(candidate) !== 0 ? candidate : null;
+}
+
+export function resolveClientIp(
+  request: Request,
+  server?: IpResolvableServer | null,
+  trustConfig: ProxyTrustConfig = config
+): string | null {
+  const rawSocketIp = server?.requestIP(request)?.address ?? null;
+  const socketIp = rawSocketIp ? normalizeIpToken(rawSocketIp) : null;
+
+  if (!trustConfig.trustProxy) {
+    return socketIp;
+  }
+
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const hops = forwarded
+      .split(",")
+      .map((h) => h.trim())
+      .filter((h) => h.length > 0);
+
+    if (hops.length >= trustConfig.trustProxyHops) {
+      const targetHop = hops[hops.length - trustConfig.trustProxyHops];
+      const validated = targetHop ? normalizeIpToken(targetHop) : null;
+      if (validated) {
+        return validated;
+      }
+    }
+  }
+
+  return socketIp;
+}
+
+export function getClientIp(
+  request: Request,
+  server?: IpResolvableServer | null,
+  trustConfig: ProxyTrustConfig = config
+): string {
+  return resolveClientIp(request, server, trustConfig) ?? "in-memory-test";
+}
+
+export function getRequestMeta(
+  request: Request,
+  server?: IpResolvableServer | null
+): {
   ipAddress: string | null;
   userAgent: string | null;
 } {
-  const ipAddress = config.trustProxy ? getClientIp(request) : null;
+  const ipAddress = resolveClientIp(request, server);
   const userAgent = request.headers.get("user-agent")?.slice(0, 512) ?? null;
   return { ipAddress, userAgent };
 }

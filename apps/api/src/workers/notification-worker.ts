@@ -9,6 +9,7 @@ import {
 import { config } from "../config/env";
 import { db } from "../db/client";
 import {
+  householdMembers,
   households,
   inventoryItems,
   notificationJobs,
@@ -42,18 +43,35 @@ export async function generateHouseholdNotifications(): Promise<{
   for (const household of allHouseholds) {
     const todayLocal = getLocalDateString(household.timezone);
 
-    // Check if any member explicitly disabled all notifications; default is enabled
-    const prefs = await db
-      .select()
-      .from(notificationPreferences)
-      .where(eq(notificationPreferences.householdId, household.id));
+    // Evaluate preferences across ALL current household members via LEFT JOIN.
+    // Members without an explicit notification_preferences row default to true,
+    // ensuring one member opting out never silences alerts for unconfigured members.
+    const memberPrefs = await db
+      .select({
+        userId: householdMembers.userId,
+        expiringSoonEnabled: notificationPreferences.expiringSoonEnabled,
+        expiredEnabled: notificationPreferences.expiredEnabled,
+        lowStockEnabled: notificationPreferences.lowStockEnabled,
+      })
+      .from(householdMembers)
+      .leftJoin(
+        notificationPreferences,
+        and(
+          eq(notificationPreferences.householdId, householdMembers.householdId),
+          eq(notificationPreferences.userId, householdMembers.userId)
+        )
+      )
+      .where(eq(householdMembers.householdId, household.id));
 
     const allowExpiringSoon =
-      prefs.length === 0 || prefs.some((p) => p.expiringSoonEnabled);
+      memberPrefs.length > 0 &&
+      memberPrefs.some((p) => p.expiringSoonEnabled ?? true);
     const allowExpired =
-      prefs.length === 0 || prefs.some((p) => p.expiredEnabled);
+      memberPrefs.length > 0 &&
+      memberPrefs.some((p) => p.expiredEnabled ?? true);
     const allowLowStock =
-      prefs.length === 0 || prefs.some((p) => p.lowStockEnabled);
+      memberPrefs.length > 0 &&
+      memberPrefs.some((p) => p.lowStockEnabled ?? true);
 
     const items = await db
       .select()

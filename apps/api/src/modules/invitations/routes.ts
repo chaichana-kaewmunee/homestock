@@ -21,7 +21,7 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
   })
   .post(
     "/api/households/:householdId/invitations",
-    async ({ params, body, request, set }) => {
+    async ({ params, body, request, set, server }) => {
       const auth = await requireAuth(request);
       const parsedId = uuidSchema.safeParse(params.householdId);
       if (!parsedId.success) {
@@ -41,7 +41,7 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
         parsedId.data,
         auth.user.id,
         parsed.data,
-        getRequestMeta(request)
+        getRequestMeta(request, server)
       );
       set.status = 201;
       return ok(result);
@@ -49,7 +49,7 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
   )
   .delete(
     "/api/households/:householdId/invitations/:invitationId",
-    async ({ params, request }) => {
+    async ({ params, request, server }) => {
       const auth = await requireAuth(request);
       const parsedHouseholdId = uuidSchema.safeParse(params.householdId);
       const parsedInviteId = uuidSchema.safeParse(params.invitationId);
@@ -60,12 +60,12 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
         parsedHouseholdId.data,
         parsedInviteId.data,
         auth.user.id,
-        getRequestMeta(request)
+        getRequestMeta(request, server)
       );
       return ok(revoked);
     }
   )
-  .post("/api/invitations/accept", async ({ body, request }) => {
+  .post("/api/invitations/accept", async ({ body, request, server }) => {
     const auth = await requireAuth(request);
     const parsed = acceptInvitationSchema.safeParse(body);
     if (!parsed.success) {
@@ -74,7 +74,7 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
     const result = await invitationService.accept(
       parsed.data.token,
       { id: auth.user.id, email: auth.user.email },
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(result);
   });

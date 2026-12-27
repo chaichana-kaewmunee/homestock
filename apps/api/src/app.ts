@@ -48,7 +48,7 @@ export function createApp() {
         },
       })
     )
-    .onRequest(({ request, set }) => {
+    .onRequest(({ request, set, server }) => {
       const requestId = request.headers.get("x-request-id") ?? randomUUID();
       set.headers["X-Request-Id"] = requestId;
       set.headers["X-Content-Type-Options"] = "nosniff";
@@ -67,7 +67,7 @@ export function createApp() {
       if (url.pathname.startsWith("/api/")) {
         assertCsrfOrigin(request);
 
-        const ip = getClientIp(request);
+        const ip = getClientIp(request, server);
         const globalLimit = rateLimiter.check(
           `global:${ip}`,
           config.rateLimitMax,

@@ -6,6 +6,7 @@ import { ok } from "../../lib/response";
 import {
   buildClearSessionCookie,
   buildSessionSetCookie,
+  getClientIp,
   getRequestMeta,
   requireAuth,
 } from "../../middleware/auth";
@@ -13,10 +14,11 @@ import { rateLimiter } from "../../security/rate-limiter";
 import { authService } from "./service";
 
 export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
-  .post("/register", async ({ body, request, set }) => {
-    const meta = getRequestMeta(request);
+  .post("/register", async ({ body, request, set, server }) => {
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
     const limit = rateLimiter.check(
-      `auth:register:${meta.ipAddress ?? "local"}`,
+      `auth:register:${clientIp}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
@@ -40,8 +42,9 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
     set.headers["Set-Cookie"] = buildSessionSetCookie(result.sessionToken);
     return ok({ user: result.user });
   })
-  .post("/login", async ({ body, request, set }) => {
-    const meta = getRequestMeta(request);
+  .post("/login", async ({ body, request, set, server }) => {
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(
@@ -54,7 +57,7 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
     }
 
     const ipLimit = rateLimiter.check(
-      `auth:login:ip:${meta.ipAddress ?? "local"}`,
+      `auth:login:ip:${clientIp}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
@@ -71,16 +74,16 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
     set.headers["Set-Cookie"] = buildSessionSetCookie(result.sessionToken);
     return ok({ user: result.user });
   })
-  .post("/logout", async ({ request, set }) => {
+  .post("/logout", async ({ request, set, server }) => {
     const auth = await requireAuth(request);
-    const meta = getRequestMeta(request);
+    const meta = getRequestMeta(request, server);
     await authService.logout(auth.sessionId, auth.user.id, meta);
     set.headers["Set-Cookie"] = buildClearSessionCookie();
     return ok({ loggedOut: true });
   })
-  .post("/logout-all", async ({ request, set }) => {
+  .post("/logout-all", async ({ request, set, server }) => {
     const auth = await requireAuth(request);
-    const meta = getRequestMeta(request);
+    const meta = getRequestMeta(request, server);
     await authService.logoutAll(auth.user.id, meta);
     set.headers["Set-Cookie"] = buildClearSessionCookie();
     return ok({ loggedOutAll: true });

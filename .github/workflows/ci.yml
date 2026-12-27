@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -66,6 +69,11 @@ jobs:
 
       - name: Production Build
         run: bun run build
+
+      - name: Install Playwright Chromium & Run Real-Stack E2E Tests
+        run: |
+          bunx playwright install --with-deps chromium
+          bun run test:e2e
 
       - name: Dependency Security Audit (bun audit)
         run: bun audit

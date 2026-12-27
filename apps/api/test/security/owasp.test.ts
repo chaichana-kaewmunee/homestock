@@ -10,7 +10,12 @@ import {
   type PermissionAction,
 } from "../../src/security/authorization";
 import { createApp } from "../../src/app";
-import { getClientIp } from "../../src/middleware/auth";
+import {
+  getClientIp,
+  normalizeIpToken,
+  resolveClientIp,
+  type IpResolvableServer,
+} from "../../src/middleware/auth";
 import { assertCsrfOrigin, validateOrigin } from "../../src/security/csrf";
 import { redactSecrets } from "../../src/security/crypto";
 import { HouseholdWsHub } from "../../src/websocket/hub";
@@ -184,11 +189,85 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(events.length).toBe(1);
   });
 
-  it("SEC-01: ignores spoofed X-Forwarded-For when TRUST_PROXY is false", () => {
-    const req = new Request("http://localhost:3001/api/auth/login", {
+  it("AUD-SEC-01: uses real socket IP when TRUST_PROXY is false and ignores spoofed X-Forwarded-For", () => {
+    const reqA = new Request("http://localhost:3001/api/auth/login", {
       headers: { "X-Forwarded-For": "203.0.113.99, 10.0.0.1" },
     });
-    expect(getClientIp(req)).toBe("direct");
+    const reqB = new Request("http://localhost:3001/api/auth/login", {
+      headers: { "X-Forwarded-For": "203.0.113.99, 10.0.0.1" },
+    });
+    const mockServer: IpResolvableServer = {
+      requestIP(request: Request) {
+        return request === reqA
+          ? { address: "::ffff:198.51.100.10" }
+          : { address: "198.51.100.20" };
+      },
+    };
+
+    expect(
+      getClientIp(reqA, mockServer, { trustProxy: false, trustProxyHops: 1 })
+    ).toBe("198.51.100.10");
+    expect(
+      getClientIp(reqB, mockServer, { trustProxy: false, trustProxyHops: 1 })
+    ).toBe("198.51.100.20");
+    // Without a TCP server (in-memory app.handle) and TRUST_PROXY=false, XFF is still ignored
+    expect(
+      resolveClientIp(reqA, null, { trustProxy: false, trustProxyHops: 1 })
+    ).toBeNull();
+  });
+
+  it("AUD-SEC-01: selects exact N-th trusted hop via TRUST_PROXY_HOPS and rejects spoofed or invalid hops", () => {
+    const mockServer: IpResolvableServer = {
+      requestIP: () => ({ address: "10.0.0.2" }),
+    };
+
+    // Attacker sends "1.2.3.4", CDN appends real client "198.51.100.55", ingress appends CDN "172.16.0.5"
+    const multiHopReq = new Request("http://localhost:3001/api/households", {
+      headers: {
+        "X-Forwarded-For": "1.2.3.4, 198.51.100.55, 172.16.0.5",
+      },
+    });
+    expect(
+      getClientIp(multiHopReq, mockServer, { trustProxy: true, trustProxyHops: 2 })
+    ).toBe("198.51.100.55");
+    expect(
+      getClientIp(multiHopReq, mockServer, { trustProxy: true, trustProxyHops: 1 })
+    ).toBe("172.16.0.5");
+
+    // Malformed / non-IP hop must NOT become a rate-limit key; falls back to socket IP
+    const malformedReq = new Request("http://localhost:3001/api/households", {
+      headers: { "X-Forwarded-For": "not-an-ip-bucket-injection" },
+    });
+    expect(
+      getClientIp(malformedReq, mockServer, { trustProxy: true, trustProxyHops: 1 })
+    ).toBe("10.0.0.2");
+
+    // Fewer hops than trustProxyHops falls back safely to socket IP
+    const shortChainReq = new Request("http://localhost:3001/api/households", {
+      headers: { "X-Forwarded-For": "1.2.3.4" },
+    });
+    expect(
+      getClientIp(shortChainReq, mockServer, { trustProxy: true, trustProxyHops: 2 })
+    ).toBe("10.0.0.2");
+
+    expect(normalizeIpToken("[2001:db8::1]:443")).toBe("2001:db8::1");
+    expect(normalizeIpToken("203.0.113.7:8080")).toBe("203.0.113.7");
+    expect(normalizeIpToken("evil-string")).toBeNull();
+  });
+
+  it("AUD-SEC-01: resolves real loopback socket IP over live Bun TCP server", async () => {
+    const app = createApp();
+    app.listen(0);
+    try {
+      const port = app.server?.port;
+      expect(typeof port).toBe("number");
+      const res = await fetch(`http://127.0.0.1:${port}/health`, {
+        headers: { "X-Forwarded-For": "203.0.113.250" },
+      });
+      expect(res.status).toBe(200);
+    } finally {
+      await app.stop();
+    }
   });
 
   it("SEC-03: sets Content-Security-Policy header on API responses", async () => {

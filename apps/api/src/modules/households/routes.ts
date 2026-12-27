@@ -27,7 +27,7 @@ export const householdRoutes = new Elysia({
     const items = await householdService.listForUser(auth.user.id);
     return ok(items);
   })
-  .post("/", async ({ body, request, set }) => {
+  .post("/", async ({ body, request, set, server }) => {
     const auth = await requireAuth(request);
     const parsed = createHouseholdSchema.safeParse(body);
     if (!parsed.success) {
@@ -42,7 +42,7 @@ export const householdRoutes = new Elysia({
     const created = await householdService.create(
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     set.status = 201;
     return ok(created);
@@ -53,7 +53,7 @@ export const householdRoutes = new Elysia({
     const household = await householdService.getById(householdId, auth.user.id);
     return ok(household);
   })
-  .patch("/:householdId", async ({ params, body, request }) => {
+  .patch("/:householdId", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const parsed = updateHouseholdSchema.safeParse(body);
@@ -70,17 +70,17 @@ export const householdRoutes = new Elysia({
       householdId,
       auth.user.id,
       parsed.data,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(updated);
   })
-  .delete("/:householdId", async ({ params, request }) => {
+  .delete("/:householdId", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     await householdService.remove(
       householdId,
       auth.user.id,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok({ deleted: true });
   })
@@ -90,7 +90,7 @@ export const householdRoutes = new Elysia({
     const members = await householdService.listMembers(householdId, auth.user.id);
     return ok(members);
   })
-  .patch("/:householdId/members/:userId", async ({ params, body, request }) => {
+  .patch("/:householdId/members/:userId", async ({ params, body, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const targetUserId = parseUuid(params.userId, "userId");
@@ -103,11 +103,11 @@ export const householdRoutes = new Elysia({
       auth.user.id,
       targetUserId,
       parsed.data.role,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok(updated);
   })
-  .delete("/:householdId/members/:userId", async ({ params, request }) => {
+  .delete("/:householdId/members/:userId", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const targetUserId = parseUuid(params.userId, "userId");
@@ -115,7 +115,7 @@ export const householdRoutes = new Elysia({
       householdId,
       auth.user.id,
       targetUserId,
-      getRequestMeta(request)
+      getRequestMeta(request, server)
     );
     return ok({ removed: true });
   });
