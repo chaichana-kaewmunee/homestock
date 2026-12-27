@@ -109,17 +109,22 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
     await lowStockCheckbox.click();
     await expect(lowStockCheckbox).not.toBeChecked();
 
-    // 9. Shopping list add, check, delete
+    // 9. Shopping list add, filter, check, delete
     await page
       .getByRole("navigation", { name: "Main" })
       .getByRole("link", { name: "Shopping list" })
       .click();
-    await page.getByLabel("Item").fill("Free-range Eggs");
+    await page.getByRole("textbox", { name: "Item" }).fill("Free-range Eggs");
     await page.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByText("Free-range Eggs")).toBeVisible();
+    await page.getByRole("tab", { name: "Pending" }).click();
     await expect(page.getByText("Free-range Eggs")).toBeVisible();
     await page
       .getByRole("button", { name: "Mark Free-range Eggs as purchased" })
       .click();
+    await expect(page.getByText("Free-range Eggs")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Purchased" }).click();
+    await expect(page.getByText("Free-range Eggs")).toBeVisible();
     await page
       .getByRole("button", { name: "Delete Free-range Eggs" })
       .click();
