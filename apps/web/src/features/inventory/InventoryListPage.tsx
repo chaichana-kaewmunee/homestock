@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import type {
   CategoryDTO,
   InventoryItemDTO,
@@ -15,25 +15,39 @@ import {
   Input,
   PageHeader,
   Select,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function InventoryListPage() {
   const { activeHousehold, lastWsEvent } = useApp();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [expiryStatus, setExpiryStatus] = useState(
     searchParams.get("expiryStatus") ?? ""
   );
+  const [lowStockOnly, setLowStockOnly] = useState(
+    searchParams.get("lowStockOnly") === "true"
+  );
   const [sortBy, setSortBy] = useState("expiryDate");
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Debounce search input to prevent spamming API requests
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setSearch(searchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
@@ -45,12 +59,10 @@ export function InventoryListPage() {
       sortBy,
       sortDir: "asc",
     });
-    if (search.trim()) params.set("search", search.trim());
+    if (search) params.set("search", search);
     if (categoryId) params.set("categoryId", categoryId);
     if (expiryStatus) params.set("expiryStatus", expiryStatus);
-    if (searchParams.get("lowStockOnly") === "true") {
-      params.set("lowStockOnly", "true");
-    }
+    if (lowStockOnly) params.set("lowStockOnly", "true");
 
     try {
       const [invRes, catRes] = await Promise.all([
@@ -66,12 +78,12 @@ export function InventoryListPage() {
       setCategories(catRes.data);
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to load inventory"
+        err instanceof ApiClientError ? err.message : "Unable to load inventory."
       );
     } finally {
       setLoading(false);
     }
-  }, [activeHousehold, page, search, categoryId, expiryStatus, sortBy, searchParams]);
+  }, [activeHousehold, page, search, categoryId, expiryStatus, lowStockOnly, sortBy]);
 
   useEffect(() => {
     void load();
@@ -83,11 +95,23 @@ export function InventoryListPage() {
     }
   }, [lastWsEvent, activeHousehold?.id, load]);
 
+  const hasFilters = Boolean(search || categoryId || expiryStatus || lowStockOnly);
+
+  const clearFilters = () => {
+    setSearchInput("");
+    setSearch("");
+    setCategoryId("");
+    setExpiryStatus("");
+    setLowStockOnly(false);
+    setPage(1);
+    setSearchParams({});
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Inventory"
-        subtitle="Manage household items, track quantities, and monitor expiration dates."
+        subtitle="Track quantities, storage locations, and upcoming expiration dates."
         actions={
           <Link to="/inventory/new">
             <Button>
@@ -98,22 +122,19 @@ export function InventoryListPage() {
         }
       />
 
-      <Card className="p-4">
+      <Card className="p-4 space-y-3">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-stone-400"
+              className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-stone-400"
               aria-hidden="true"
             />
             <Input
               aria-label="Search inventory"
               placeholder="Search items..."
               className="pl-9"
-              value={search}
-              onChange={(e) => {
-                setPage(1);
-                setSearch(e.target.value);
-              }}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <Select
@@ -156,31 +177,113 @@ export function InventoryListPage() {
             <option value="updatedAt">Recently updated</option>
           </Select>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={lowStockOnly}
+              onChange={(e) => {
+                setPage(1);
+                setLowStockOnly(e.target.checked);
+              }}
+              className="h-4 w-4 rounded border-stone-300 text-brand-600"
+            />
+            <span>Low stock only</span>
+          </label>
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear filters
+            </Button>
+          )}
+        </div>
       </Card>
 
-      {error && <Alert message={error} />}
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
-      {!loading && items.length === 0 ? (
+      {loading ? (
+        <Card className="p-6 space-y-3">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-2/3" />
+        </Card>
+      ) : items.length === 0 ? (
         <EmptyState
-          title="No items found"
-          description="Try adjusting your filters or add a new item to your household inventory."
+          title={hasFilters ? "No matching items" : "Your pantry is empty"}
+          description={
+            hasFilters
+              ? "Clear or adjust your filters to see other items in this household."
+              : "Add your first item to track quantities and expiration dates."
+          }
           action={
-            <Link to="/inventory/new">
-              <Button>Add first item</Button>
-            </Link>
+            hasFilters ? (
+              <Button variant="secondary" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : (
+              <Link to="/inventory/new">
+                <Button>Add first item</Button>
+              </Link>
+            )
           }
         />
       ) : (
         <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile card list (avoids horizontal scrolling on 375px viewports) */}
+          <div className="divide-y divide-stone-100 md:hidden">
+            {items.map((item) => (
+              <Link
+                key={item.id}
+                to={`/inventory/${item.id}`}
+                className="block p-4 hover:bg-stone-50"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-medium text-stone-900 truncate">
+                      {item.name}
+                    </div>
+                    <div className="mt-0.5 text-xs text-stone-500">
+                      {item.location}
+                      {item.categoryName ? ` — ${item.categoryName}` : ""}
+                    </div>
+                  </div>
+                  <ExpiryBadge
+                    status={item.expiryStatus}
+                    daysUntilExpiry={item.daysUntilExpiry}
+                  />
+                </div>
+                <div className="mt-2.5 flex items-center justify-between text-sm tabular-nums">
+                  <span
+                    className={
+                      item.isLowStock
+                        ? "font-semibold text-orange-700"
+                        : "text-stone-800"
+                    }
+                  >
+                    {item.quantity} {item.unit}
+                    {item.isLowStock ? " (Low)" : ""}
+                  </span>
+                  <span className="text-xs text-stone-500">
+                    {item.expiryDate ?? "No expiry date"}
+                  </span>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          {/* Desktop table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-stone-200 bg-stone-50 text-xs font-medium uppercase tracking-wide text-stone-500">
+              <thead className="border-b border-stone-200 bg-stone-50 text-xs font-medium text-stone-600">
                 <tr>
                   <th className="px-4 py-3">Item</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3">Location</th>
                   <th className="px-4 py-3">Quantity</th>
-                  <th className="px-4 py-3">Expiry</th>
+                  <th className="px-4 py-3">Expiry status</th>
+                  <th className="px-4 py-3">Expiry date</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
@@ -190,7 +293,7 @@ export function InventoryListPage() {
                     <td className="px-4 py-3 font-medium text-stone-900">
                       <Link
                         to={`/inventory/${item.id}`}
-                        className="hover:text-emerald-700 hover:underline"
+                        className="hover:text-brand-700 hover:underline"
                       >
                         {item.name}
                       </Link>
@@ -199,7 +302,7 @@ export function InventoryListPage() {
                       {item.categoryName ?? "—"}
                     </td>
                     <td className="px-4 py-3 text-stone-600">{item.location}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 tabular-nums">
                       <span
                         className={
                           item.isLowStock
@@ -210,7 +313,7 @@ export function InventoryListPage() {
                         {item.quantity} {item.unit}
                       </span>
                       {item.isLowStock && (
-                        <span className="ml-2 text-xs rounded bg-orange-50 px-1.5 py-0.5 text-orange-700 border border-orange-200">
+                        <span className="ml-2 rounded border border-orange-200 bg-orange-50 px-1.5 py-0.5 text-xs font-medium text-orange-700">
                           Low
                         </span>
                       )}
@@ -220,6 +323,9 @@ export function InventoryListPage() {
                         status={item.expiryStatus}
                         daysUntilExpiry={item.daysUntilExpiry}
                       />
+                    </td>
+                    <td className="px-4 py-3 text-stone-600 tabular-nums">
+                      {item.expiryDate ?? "—"}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Link to={`/inventory/${item.id}`}>
@@ -236,7 +342,7 @@ export function InventoryListPage() {
 
           {meta && meta.totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-stone-200 px-4 py-3 text-sm">
-              <span className="text-stone-500">
+              <span className="text-stone-600 tabular-nums">
                 Page {meta.page} of {meta.totalPages} ({meta.total} items)
               </span>
               <div className="flex gap-2">

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   Alert,
   Button,
+  ConfirmDialog,
   EmptyState,
   ExpiryBadge,
   Input,
@@ -79,5 +80,51 @@ describe("UI Components — Accessibility & Behavior", () => {
     expect(screen.getByText("Modal body content")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Close modal" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes Modal when pressing Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Modal open={true} title="Keyboard dialog" onClose={onClose}>
+        <p>Press escape to dismiss</p>
+      </Modal>
+    );
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers ConfirmDialog callbacks cleanly", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <ConfirmDialog
+        open={true}
+        title="Archive Milk?"
+        description="History stays preserved."
+        confirmLabel="Archive item"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "Archive item" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders dismissible Alert and links Input hint", async () => {
+    const user = userEvent.setup();
+    const onDismiss = vi.fn();
+    render(
+      <>
+        <Alert variant="success" message="Saved!" onDismiss={onDismiss} />
+        <Input label="Threshold" name="threshold" hint="Set to 0 to disable alerts" />
+      </>
+    );
+    expect(screen.getByText("Set to 0 to disable alerts")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss message" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

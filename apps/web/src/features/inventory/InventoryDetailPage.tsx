@@ -1,21 +1,34 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import type {
   InventoryItemDTO,
   InventoryMovementDTO,
+  MovementType,
 } from "@homestock/shared";
 import {
   Alert,
   Button,
   Card,
+  ConfirmDialog,
   ExpiryBadge,
   Input,
   Modal,
   PageHeader,
   Select,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+
+const MOVEMENT_LABELS: Record<MovementType, string> = {
+  initial_stock: "Initial stock",
+  increase: "Added",
+  decrease: "Removed",
+  adjustment: "Adjusted",
+  consumption: "Consumed",
+  correction: "Corrected",
+};
 
 export function InventoryDetailPage() {
   const { activeHousehold } = useApp();
@@ -25,7 +38,11 @@ export function InventoryDetailPage() {
   const [item, setItem] = useState<InventoryItemDTO | null>(null);
   const [movements, setMovements] = useState<InventoryMovementDTO[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [savingAdjust, setSavingAdjust] = useState(false);
   const [movementType, setMovementType] = useState("consumption");
   const [changeValue, setChangeValue] = useState("1");
   const [reason, setReason] = useState("");
@@ -45,7 +62,7 @@ export function InventoryDetailPage() {
       setMovements(movRes.data);
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to load item"
+        err instanceof ApiClientError ? err.message : "Unable to load item."
       );
     }
   }, [activeHousehold, itemId]);
@@ -58,6 +75,9 @@ export function InventoryDetailPage() {
     e.preventDefault();
     if (!activeHousehold || !itemId) return;
     setError(null);
+    setFeedback(null);
+    setSavingAdjust(true);
+
     const numeric = Number(changeValue);
     const signedChange =
       movementType === "consumption" || movementType === "decrease"
@@ -78,97 +98,147 @@ export function InventoryDetailPage() {
       );
       setAdjustOpen(false);
       setReason("");
+      setFeedback("Quantity updated.");
       await load();
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Adjustment failed"
+        err instanceof ApiClientError ? err.message : "Unable to update quantity."
       );
+    } finally {
+      setSavingAdjust(false);
     }
   };
 
   const handleArchive = async () => {
     if (!activeHousehold || !itemId) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/inventory/${itemId}`,
-      { method: "DELETE" }
-    );
-    navigate("/inventory");
+    setArchiving(true);
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/inventory/${itemId}`,
+        { method: "DELETE" }
+      );
+      navigate("/inventory");
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to archive item."
+      );
+      setArchiveOpen(false);
+    } finally {
+      setArchiving(false);
+    }
   };
 
   if (!item) {
-    return error ? <Alert message={error} /> : <p className="text-sm text-stone-500">Loading...</p>;
+    return error ? (
+      <Alert message={error} />
+    ) : (
+      <div className="space-y-6">
+        <Skeleton className="h-8 w-48" />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
+          <Skeleton className="h-28 w-full" />
+        </div>
+        <Skeleton className="h-48 w-full" />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
+      <Link
+        to="/inventory"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        Back to inventory
+      </Link>
+
       <PageHeader
         title={item.name}
-        subtitle={`${item.location} · ${item.categoryName ?? "Uncategorized"}`}
+        subtitle={`${item.location} — ${item.categoryName ?? "Uncategorized"}`}
         actions={
           <>
             <Button onClick={() => setAdjustOpen(true)}>Adjust quantity</Button>
             <Link to={`/inventory/${item.id}/edit`}>
-              <Button variant="secondary">Edit</Button>
+              <Button variant="secondary">Edit item</Button>
             </Link>
-            <Button variant="danger" onClick={handleArchive}>
+            <Button variant="danger" onClick={() => setArchiveOpen(true)}>
               Archive
             </Button>
           </>
         }
       />
 
-      {error && <Alert message={error} />}
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {feedback && (
+        <Alert
+          variant="success"
+          message={feedback}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="p-5">
-          <p className="text-xs font-medium uppercase text-stone-500">Quantity</p>
-          <p className="mt-1 text-2xl font-semibold">
+          <p className="text-sm font-medium text-stone-600">Current quantity</p>
+          <p className="mt-1 text-2xl font-semibold text-stone-900 tabular-nums">
             {item.quantity} {item.unit}
           </p>
-          <p className="text-xs text-stone-500 mt-1">
+          <p className="mt-1 text-xs text-stone-500 tabular-nums">
             Low stock threshold: {item.lowStockThreshold} {item.unit}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-medium uppercase text-stone-500">Expiry Status</p>
+          <p className="text-sm font-medium text-stone-600">Expiry status</p>
           <div className="mt-2">
             <ExpiryBadge
               status={item.expiryStatus}
               daysUntilExpiry={item.daysUntilExpiry}
             />
           </div>
-          <p className="text-xs text-stone-500 mt-2">
+          <p className="mt-2 text-xs text-stone-500 tabular-nums">
             Expiry date: {item.expiryDate ?? "Not set"}
           </p>
         </Card>
         <Card className="p-5">
-          <p className="text-xs font-medium uppercase text-stone-500">Notes</p>
-          <p className="mt-1 text-sm text-stone-700">{item.notes || "No notes"}</p>
+          <p className="text-sm font-medium text-stone-600">Notes</p>
+          <p className="mt-1 text-sm text-stone-700 leading-relaxed">
+            {item.notes || "No notes added."}
+          </p>
         </Card>
       </div>
 
       <Card className="p-6">
-        <h2 className="text-base font-semibold mb-4">Movement History</h2>
+        <h2 className="mb-4 text-base font-semibold text-stone-900">
+          Movement history
+        </h2>
         <div className="divide-y divide-stone-100">
           {movements.map((m) => (
-            <div key={m.id} className="flex items-center justify-between py-3 text-sm">
+            <div
+              key={m.id}
+              className="flex flex-col gap-1 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+            >
               <div>
-                <span className="font-medium text-stone-900">{m.movementType}</span>
-                <span className="ml-2 text-stone-500">
-                  {m.quantityBefore} → {m.quantityAfter}
+                <span className="font-medium text-stone-900">
+                  {MOVEMENT_LABELS[m.movementType]}
+                </span>
+                <span className="ml-2 text-stone-500 tabular-nums">
+                  {m.quantityBefore} to {m.quantityAfter}
                 </span>
                 {m.reason && <p className="text-xs text-stone-500">{m.reason}</p>}
               </div>
-              <div className="text-right">
+              <div className="sm:text-right tabular-nums">
                 <span
                   className={`font-semibold ${
-                    m.quantityChange >= 0 ? "text-emerald-700" : "text-rose-700"
+                    m.quantityChange >= 0 ? "text-[#067647]" : "text-[#b42318]"
                   }`}
                 >
                   {m.quantityChange >= 0 ? "+" : ""}
                   {m.quantityChange}
                 </span>
-                <p className="text-xs text-stone-400">
+                <p className="text-xs text-stone-500">
                   {new Date(m.createdAt).toLocaleString()}
                 </p>
               </div>
@@ -179,7 +249,7 @@ export function InventoryDetailPage() {
 
       <Modal
         open={adjustOpen}
-        title="Adjust Quantity"
+        title="Adjust quantity"
         onClose={() => setAdjustOpen(false)}
       >
         <form onSubmit={handleAdjust} className="space-y-4">
@@ -188,11 +258,11 @@ export function InventoryDetailPage() {
             value={movementType}
             onChange={(e) => setMovementType(e.target.value)}
           >
-            <option value="consumption">Consumption (-)</option>
-            <option value="decrease">Decrease (-)</option>
-            <option value="increase">Increase (+)</option>
-            <option value="adjustment">Adjustment (+/-)</option>
-            <option value="correction">Correction (+/-)</option>
+            <option value="consumption">Consumed (-)</option>
+            <option value="decrease">Removed (-)</option>
+            <option value="increase">Added (+)</option>
+            <option value="adjustment">Adjusted (+/-)</option>
+            <option value="correction">Corrected (+/-)</option>
           </Select>
           <Input
             label="Amount"
@@ -203,11 +273,12 @@ export function InventoryDetailPage() {
             onChange={(e) => setChangeValue(e.target.value)}
           />
           <Input
-            label="Reason (optional)"
+            label="Reason"
+            placeholder="Optional note for history"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
-          <div className="flex justify-end gap-2">
+          <div className="flex justify-end gap-2 pt-2">
             <Button
               type="button"
               variant="secondary"
@@ -215,10 +286,23 @@ export function InventoryDetailPage() {
             >
               Cancel
             </Button>
-            <Button type="submit">Apply</Button>
+            <Button type="submit" disabled={savingAdjust}>
+              {savingAdjust ? "Updating..." : "Update quantity"}
+            </Button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={archiveOpen}
+        title={`Archive "${item.name}"?`}
+        description="This item will be hidden from your active inventory list. Its movement history stays preserved and you can restore it later."
+        confirmLabel="Archive item"
+        variant="danger"
+        loading={archiving}
+        onConfirm={handleArchive}
+        onCancel={() => setArchiveOpen(false)}
+      />
     </div>
   );
 }

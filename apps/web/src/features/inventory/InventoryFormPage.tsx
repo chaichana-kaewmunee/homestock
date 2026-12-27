@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import type { CategoryDTO, InventoryItemDTO } from "@homestock/shared";
 import {
   Alert,
@@ -101,7 +102,7 @@ export function InventoryFormPage() {
       }
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to save item"
+        err instanceof ApiClientError ? err.message : "Unable to save item."
       );
     } finally {
       setSaving(false);
@@ -110,83 +111,123 @@ export function InventoryFormPage() {
 
   return (
     <div className="max-w-2xl space-y-6">
-      <PageHeader title={isEdit ? "Edit Item" : "Add Inventory Item"} />
+      <Link
+        to={isEdit && itemId ? `/inventory/${itemId}` : "/inventory"}
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        {isEdit ? "Back to item" : "Back to inventory"}
+      </Link>
+
+      <PageHeader
+        title={isEdit ? "Edit item" : "Add inventory item"}
+        subtitle={
+          isEdit
+            ? "Update item details, storage location, or expiration date."
+            : "Add a product to track stock and receive expiration alerts."
+        }
+      />
+
       <Card className="p-6">
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && <Alert message={error} />}
-          <Input
-            label="Item name"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Select
-              label="Category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-            >
-              <option value="">Uncategorized</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {error && <Alert message={error} onDismiss={() => setError(null)} />}
+
+          <fieldset className="space-y-4">
+            <legend className="text-sm font-semibold text-stone-900">
+              Item details
+            </legend>
             <Input
-              label="Location"
+              label="Item name"
+              placeholder="e.g. Fresh milk"
               required
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {!isEdit && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Select
+                label="Category"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+              >
+                <option value="">Uncategorized</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
               <Input
-                label="Initial quantity"
+                label="Storage location"
+                placeholder="e.g. Fridge, Freezer, Pantry"
+                required
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+              />
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-4 border-t border-stone-200 pt-5">
+            <legend className="text-sm font-semibold text-stone-900">
+              Stock
+            </legend>
+            <div className="grid gap-4 sm:grid-cols-3">
+              {!isEdit && (
+                <Input
+                  label="Initial quantity"
+                  type="number"
+                  step="0.001"
+                  min="0.001"
+                  required
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                />
+              )}
+              <Input
+                label="Unit"
+                placeholder="e.g. pcs, L, kg"
+                required
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+              />
+              <Input
+                label="Low stock threshold"
                 type="number"
                 step="0.001"
-                min="0.001"
-                required
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                min="0"
+                hint="Set to 0 to disable alerts"
+                value={lowStockThreshold}
+                onChange={(e) => setLowStockThreshold(e.target.value)}
               />
-            )}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-4 border-t border-stone-200 pt-5">
+            <legend className="text-sm font-semibold text-stone-900">
+              Dates and notes
+            </legend>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input
+                label="Purchase date"
+                type="date"
+                value={purchaseDate}
+                onChange={(e) => setPurchaseDate(e.target.value)}
+              />
+              <Input
+                label="Expiry date"
+                type="date"
+                value={expiryDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+              />
+            </div>
             <Input
-              label="Unit"
-              required
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
+              label="Notes"
+              placeholder="Optional storage tip or brand detail"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
             />
-            <Input
-              label="Low stock threshold"
-              type="number"
-              step="0.001"
-              min="0"
-              value={lowStockThreshold}
-              onChange={(e) => setLowStockThreshold(e.target.value)}
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              label="Purchase date"
-              type="date"
-              value={purchaseDate}
-              onChange={(e) => setPurchaseDate(e.target.value)}
-            />
-            <Input
-              label="Expiry date"
-              type="date"
-              value={expiryDate}
-              onChange={(e) => setExpiryDate(e.target.value)}
-            />
-          </div>
-          <Input
-            label="Notes"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-          <div className="flex gap-2 pt-2">
+          </fieldset>
+
+          <div className="flex flex-wrap gap-2 border-t border-stone-200 pt-5">
             <Button type="submit" disabled={saving}>
               {saving ? "Saving..." : isEdit ? "Save changes" : "Create item"}
             </Button>

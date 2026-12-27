@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -18,16 +18,29 @@ import {
 } from "lucide-react";
 import { useApp } from "../../lib/context";
 
-const NAV_ITEMS = [
-  { to: "/", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/inventory", label: "Inventory", icon: Package },
-  { to: "/calendar", label: "Calendar", icon: Calendar },
-  { to: "/movements", label: "History", icon: History },
-  { to: "/shopping-list", label: "Shopping List", icon: ShoppingCart },
-  { to: "/categories", label: "Categories", icon: Tag },
-  { to: "/notifications", label: "Notifications", icon: Bell },
-  { to: "/members", label: "Members", icon: Users },
-  { to: "/settings", label: "Settings", icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: "Overview",
+    items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    label: "Pantry",
+    items: [
+      { to: "/inventory", label: "Inventory", icon: Package },
+      { to: "/calendar", label: "Calendar", icon: Calendar },
+      { to: "/movements", label: "History", icon: History },
+      { to: "/shopping-list", label: "Shopping list", icon: ShoppingCart },
+      { to: "/categories", label: "Categories", icon: Tag },
+    ],
+  },
+  {
+    label: "Household",
+    items: [
+      { to: "/notifications", label: "Notifications", icon: Bell },
+      { to: "/members", label: "Members", icon: Users },
+      { to: "/settings", label: "Settings", icon: Settings },
+    ],
+  },
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -42,6 +55,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
+
   const handleLogout = async () => {
     await logout();
     navigate("/login");
@@ -50,7 +72,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const navContent = (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2.5 border-b border-stone-200 px-4 py-4">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-700 text-white">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-600 text-white">
           <Home className="h-5 w-5" aria-hidden="true" />
         </div>
         <div className="min-w-0">
@@ -59,9 +81,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <span
               className={`inline-block h-2 w-2 rounded-full ${
                 wsStatus === "connected"
-                  ? "bg-emerald-500"
+                  ? "bg-emerald-600"
                   : wsStatus === "connecting"
-                    ? "bg-amber-400"
+                    ? "bg-amber-500"
                     : "bg-stone-300"
               }`}
               aria-hidden="true"
@@ -81,7 +103,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <div className="border-b border-stone-200 px-3 py-3">
           <label
             htmlFor="household-switcher"
-            className="mb-1 block text-xs font-medium text-stone-500"
+            className="mb-1 block text-xs font-medium text-stone-600"
           >
             Household
           </label>
@@ -89,7 +111,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             id="household-switcher"
             value={activeHousehold?.id ?? ""}
             onChange={(e) => selectHousehold(e.target.value)}
-            className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-sm font-medium text-stone-800"
+            className="w-full min-h-[38px] rounded-lg border border-stone-300 bg-surface px-2.5 py-1.5 text-sm font-medium text-stone-800"
           >
             {households.map((h) => (
               <option key={h.id} value={h.id}>
@@ -100,24 +122,31 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <nav className="flex-1 space-y-1 overflow-y-auto px-2 py-3" aria-label="Main">
-        {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            end={to === "/"}
-            onClick={() => setMobileOpen(false)}
-            className={({ isActive }) =>
-              `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                isActive
-                  ? "bg-emerald-50 text-emerald-800"
-                  : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
-              }`
-            }
-          >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{label}</span>
-          </NavLink>
+      <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4" aria-label="Main">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="space-y-1">
+            <p className="px-3 text-xs font-medium text-stone-500">
+              {group.label}
+            </p>
+            {group.items.map(({ to, label, icon: Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === "/"}
+                onClick={() => setMobileOpen(false)}
+                className={({ isActive }) =>
+                  `flex min-h-[38px] items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "bg-brand-50 text-brand-700"
+                      : "text-stone-700 hover:bg-stone-100 hover:text-stone-900"
+                  }`
+                }
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </div>
         ))}
       </nav>
 
@@ -125,7 +154,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <NavLink
           to="/profile"
           onClick={() => setMobileOpen(false)}
-          className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-stone-100"
+          className="flex min-h-[38px] items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-stone-100"
         >
           <User className="h-4 w-4 text-stone-500" aria-hidden="true" />
           <span className="truncate font-medium">{user?.name}</span>
@@ -133,7 +162,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-600 hover:bg-[#fef3f2] hover:text-[#b42318] cursor-pointer"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
           <span>Sign out</span>
@@ -143,9 +172,16 @@ export function AppLayout({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen flex bg-stone-50">
+    <div className="min-h-screen flex bg-canvas">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-brand-600 focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-stone-200 lg:bg-white">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-stone-200 lg:bg-surface">
         {navContent}
       </aside>
 
@@ -153,16 +189,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/40"
+            className="fixed inset-0 bg-stone-950/40"
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative flex w-64 max-w-[80vw] flex-col bg-white shadow-xl">
+          <aside
+            aria-label="Mobile navigation"
+            className="relative flex w-64 max-w-[82vw] flex-col bg-surface shadow-xl"
+          >
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close navigation menu"
-              className="absolute right-3 top-3 rounded-md p-1 text-stone-500 hover:bg-stone-100"
+              className="absolute right-3 top-3 rounded-lg p-1.5 text-stone-500 hover:bg-stone-100"
             >
               <X className="h-5 w-5" />
             </button>
@@ -173,28 +212,31 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
       <div className="flex flex-1 flex-col min-w-0">
         {/* Mobile header */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-stone-200 bg-white px-4 py-3 lg:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-stone-200 bg-surface px-4 py-3 lg:hidden">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Open navigation menu"
-            className="rounded-lg p-1.5 text-stone-700 hover:bg-stone-100"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span className="font-semibold text-stone-900">
+          <span className="truncate px-2 font-semibold text-stone-900">
             {activeHousehold?.name ?? "HomeStock"}
           </span>
           <NavLink
             to="/notifications"
             aria-label="Notifications"
-            className="rounded-lg p-1.5 text-stone-700 hover:bg-stone-100"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100"
           >
             <Bell className="h-5 w-5" />
           </NavLink>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+        <main
+          id="main-content"
+          className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto"
+        >
           {children}
         </main>
       </div>
