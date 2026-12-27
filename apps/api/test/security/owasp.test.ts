@@ -394,17 +394,24 @@ describe("WebSocket Connection Limit & Isolation", () => {
     ).text();
     expect(composeText).toContain("--requirepass");
     expect(composeText).toContain("REDIS_PASSWORD:?required");
+    expect(composeText).toContain("no-new-privileges:true");
+    expect(composeText).toContain("cap_drop:");
 
     const nginxText = await Bun.file(
       `${import.meta.dir}/../../../../infrastructure/docker/nginx.prod.conf`
     ).text();
     expect(nginxText).toContain("ECDHE-ECDSA-AES128-GCM-SHA256");
     expect(nginxText).toContain("proxy_hide_header Content-Security-Policy;");
+    expect(nginxText.indexOf("proxy_hide_header Content-Security-Policy;")).toBeLessThan(
+      nginxText.indexOf("location /api/")
+    );
 
     const backupScript = await Bun.file(
       `${import.meta.dir}/../../../../infrastructure/scripts/scheduled-backup.sh`
     ).text();
+    expect(backupScript).toContain("umask 077");
     expect(backupScript).toContain("trap cleanup EXIT");
     expect(backupScript).toContain("BACKUP_ALLOW_UNENCRYPTED");
+    expect(backupScript).toContain("ENC_DUMP");
   });
 });

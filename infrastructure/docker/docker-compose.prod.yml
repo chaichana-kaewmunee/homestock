@@ -1,10 +1,18 @@
 # HomeStock — Production / Staging Multi-Instance Reference Stack (Gate B)
 # Note: Only nginx exposes ports 80/443 externally. Postgres, Redis, API, and Web stay on the private network.
+# Tip: Generate URL-safe REDIS_PASSWORD with `openssl rand -hex 32` (avoid reserved chars like @ : / # %).
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
     environment:
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:?required}
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?required}
@@ -22,6 +30,19 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
     command:
       - redis-server
       - --requirepass
@@ -47,6 +68,15 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.api
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     depends_on:
       postgres:
         condition: service_healthy
@@ -77,12 +107,35 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.web
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
     networks:
       - internal
 
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETUID
+      - SETGID
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
     depends_on:
       api:
         condition: service_healthy

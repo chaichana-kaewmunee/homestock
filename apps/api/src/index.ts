@@ -7,28 +7,48 @@ import { wsHub } from "./websocket/hub";
 import { startNotificationWorker } from "./workers/notification-worker";
 
 const app = createApp();
+let redisReconnectTimer: ReturnType<typeof setInterval> | null = null;
+let redisConnecting = false;
+
+async function connectRedisOnce(redisUrl: string): Promise<boolean> {
+  if (redisConnecting) return false;
+  redisConnecting = true;
+  try {
+    await distributedRateLimiter.connect(redisUrl);
+    await wsHub.attachRedis(redisUrl);
+    logger.info("Redis multi-instance adapters connected");
+    return true;
+  } catch (err: unknown) {
+    logger.warn("Redis connection attempt failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  } finally {
+    redisConnecting = false;
+  }
+}
 
 if (config.redisUrl) {
+  const redisUrl = config.redisUrl;
   let connected = false;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try {
-      await distributedRateLimiter.connect(config.redisUrl);
-      await wsHub.attachRedis(config.redisUrl);
-      connected = true;
-      logger.info("Redis multi-instance adapters connected", { attempt });
-      break;
-    } catch (err: unknown) {
-      logger.warn("Redis connection attempt failed", {
-        attempt,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      if (attempt < 3) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
+    connected = await connectRedisOnce(redisUrl);
+    if (connected) break;
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
+
+  // Keep retrying in the background if Redis was unavailable at startup
   if (!connected) {
-    logger.warn("Proceeding with single-instance in-memory fallback until Redis is reachable");
+    logger.warn("Proceeding with in-memory fallback; scheduling Redis reconnect");
+    redisReconnectTimer = setInterval(async () => {
+      const ok = await connectRedisOnce(redisUrl);
+      if (ok && redisReconnectTimer) {
+        clearInterval(redisReconnectTimer);
+        redisReconnectTimer = null;
+      }
+    }, 15_000);
   }
 }
 
@@ -50,6 +70,10 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down gracefully...`);
+  if (redisReconnectTimer) {
+    clearInterval(redisReconnectTimer);
+    redisReconnectTimer = null;
+  }
   stopWorker();
   await wsHub.detachRedis();
   await distributedRateLimiter.close();
