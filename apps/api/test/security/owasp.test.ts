@@ -9,6 +9,8 @@ import {
   hasPermission,
   type PermissionAction,
 } from "../../src/security/authorization";
+import { createApp } from "../../src/app";
+import { getClientIp } from "../../src/middleware/auth";
 import { assertCsrfOrigin, validateOrigin } from "../../src/security/csrf";
 import { redactSecrets } from "../../src/security/crypto";
 import { HouseholdWsHub } from "../../src/websocket/hub";
@@ -161,5 +163,37 @@ describe("WebSocket Connection Limit & Isolation", () => {
       if (ok) accepted += 1;
     }
     expect(accepted).toBe(10);
+  });
+
+  it("SEC-02: unsubscribes removed user strictly from target household", () => {
+    const hub = new HouseholdWsHub();
+    const events: string[] = [];
+    hub.register({
+      id: "c-rem",
+      userId: "u-rem",
+      subscribedHouseholds: new Set(),
+      send: (d) => events.push(d),
+      close: () => {},
+    });
+    hub.subscribe("c-rem", "hh-1");
+    hub.subscribe("c-rem", "hh-2");
+
+    expect(hub.unsubscribeUserFromHousehold("u-rem", "hh-1")).toBe(1);
+    expect(hub.publishToHousehold("hh-1", "inventory.item.updated", { id: "1" })).toBe(0);
+    expect(hub.publishToHousehold("hh-2", "inventory.item.updated", { id: "2" })).toBe(1);
+    expect(events.length).toBe(1);
+  });
+
+  it("SEC-01: ignores spoofed X-Forwarded-For when TRUST_PROXY is false", () => {
+    const req = new Request("http://localhost:3001/api/auth/login", {
+      headers: { "X-Forwarded-For": "203.0.113.99, 10.0.0.1" },
+    });
+    expect(getClientIp(req)).toBe("direct");
+  });
+
+  it("SEC-03: sets Content-Security-Policy header on API responses", async () => {
+    const app = createApp();
+    const res = await app.handle(new Request("http://localhost:3001/health"));
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
   });
 });

@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { checkDatabaseHealth, db } from "../../src/db/client";
 import {
   categories,
+  householdMembers,
   households,
   inventoryItems,
   inventoryMovements,
@@ -11,6 +12,7 @@ import {
   shoppingListItems,
   users,
 } from "../../src/db/schema/index";
+import { inventoryService } from "../../src/modules/inventory/service";
 
 const dbAvailable = await checkDatabaseHealth();
 
@@ -38,6 +40,12 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       .values({ name: `Household A ${suffix}`, createdBy: userId })
       .returning();
     householdAId = ha!.id;
+
+    await db.insert(householdMembers).values({
+      householdId: householdAId,
+      userId,
+      role: "owner",
+    });
 
     const [hb] = await db
       .insert(households)
@@ -215,5 +223,37 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       .where(eq(sessions.id, sess!.id))
       .limit(1);
     expect(reloaded?.revokedAt).not.toBeNull();
+  });
+
+  it("BUG-01: filters expiryStatus and lowStockOnly accurately in PostgreSQL SQL", async () => {
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    await db.insert(inventoryItems).values({
+      householdId: householdAId,
+      name: `Expired-Low-${suffix}`,
+      quantity: "1.000",
+      unit: "pcs",
+      lowStockThreshold: "2.000",
+      expiryDate: yesterday,
+    });
+
+    const expiredRes = await inventoryService.list(householdAId, userId, {
+      page: 1,
+      pageSize: 10,
+      expiryStatus: "expired",
+      sortBy: "expiryDate",
+      sortDir: "asc",
+    });
+    expect(expiredRes.total).toBe(1);
+    expect(expiredRes.items[0]?.name).toBe(`Expired-Low-${suffix}`);
+
+    const lowRes = await inventoryService.list(householdAId, userId, {
+      page: 1,
+      pageSize: 10,
+      lowStockOnly: true,
+      sortBy: "name",
+      sortDir: "asc",
+    });
+    expect(lowRes.total).toBe(1);
+    expect(lowRes.items[0]?.isLowStock).toBe(true);
   });
 });

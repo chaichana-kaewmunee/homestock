@@ -19,6 +19,7 @@ import { notificationPreferencesRoutes } from "./modules/notification-preference
 import { notificationRoutes } from "./modules/notifications/routes";
 import { shoppingListRoutes } from "./modules/shopping-list/routes";
 import { userRoutes } from "./modules/users/routes";
+import { getClientIp } from "./middleware/auth";
 import { assertCsrfOrigin } from "./security/csrf";
 import { rateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
@@ -54,6 +55,8 @@ export function createApp() {
       set.headers["X-Frame-Options"] = "DENY";
       set.headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
       set.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+      set.headers["Content-Security-Policy"] =
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'self'";
       if (config.isProduction) {
         set.headers["Strict-Transport-Security"] =
           "max-age=31536000; includeSubDomains";
@@ -64,8 +67,7 @@ export function createApp() {
       if (url.pathname.startsWith("/api/")) {
         assertCsrfOrigin(request);
 
-        const ip =
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+        const ip = getClientIp(request);
         const globalLimit = rateLimiter.check(
           `global:${ip}`,
           config.rateLimitMax,

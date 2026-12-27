@@ -11,6 +11,7 @@ COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 
 ENV NODE_ENV=production
+USER bun
 EXPOSE 3001
 
 CMD ["bun", "apps/api/src/index.ts"]

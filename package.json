@@ -25,7 +25,7 @@
     "db:seed": "bun --filter @homestock/api db:seed"
   },
   "devDependencies": {
-    "typescript": "^5.8.0"
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "esbuild": "^0.25.12"

@@ -5,7 +5,7 @@
     "": {
       "name": "homestock",
       "devDependencies": {
-        "typescript": "^5.8.0",
+        "typescript": "^5.9.3",
       },
     },
     "apps/api": {

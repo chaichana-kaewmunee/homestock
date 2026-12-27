@@ -11,12 +11,27 @@ export interface AuthenticatedContext {
   sessionId: string;
 }
 
+export function getClientIp(request: Request): string {
+  if (config.trustProxy) {
+    const forwarded = request.headers.get("x-forwarded-for");
+    if (forwarded) {
+      const hops = forwarded
+        .split(",")
+        .map((h) => h.trim())
+        .filter((h) => h.length > 0);
+      // Rightmost hop is appended by the trusted reverse proxy
+      const last = hops[hops.length - 1];
+      if (last) return last;
+    }
+  }
+  return "direct";
+}
+
 export function getRequestMeta(request: Request): {
   ipAddress: string | null;
   userAgent: string | null;
 } {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const ipAddress = forwarded ? forwarded.split(",")[0]?.trim() ?? null : null;
+  const ipAddress = config.trustProxy ? getClientIp(request) : null;
   const userAgent = request.headers.get("user-agent")?.slice(0, 512) ?? null;
   return { ipAddress, userAgent };
 }

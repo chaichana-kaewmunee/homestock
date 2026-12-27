@@ -33,6 +33,10 @@ const envSchema = z.object({
   NOTIFICATION_MAX_RETRIES: z.coerce.number().int().min(1).max(20).default(5),
   NOTIFICATION_LOCK_TIMEOUT: z.coerce.number().int().min(5000).default(120000),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
 });
 
 export interface AppConfig {
@@ -57,6 +61,7 @@ export interface AppConfig {
   notificationMaxRetries: number;
   notificationLockTimeoutMs: number;
   logLevel: "debug" | "info" | "warn" | "error";
+  trustProxy: boolean;
 }
 
 function loadConfig(): AppConfig {
@@ -124,6 +129,7 @@ function loadConfig(): AppConfig {
     notificationMaxRetries: raw.NOTIFICATION_MAX_RETRIES,
     notificationLockTimeoutMs: raw.NOTIFICATION_LOCK_TIMEOUT,
     logLevel: raw.LOG_LEVEL,
+    trustProxy: raw.TRUST_PROXY,
   };
 }
 

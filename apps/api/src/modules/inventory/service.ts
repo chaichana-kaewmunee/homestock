@@ -1,15 +1,20 @@
 import {
   and,
   asc,
+  count,
   desc,
   eq,
+  gt,
   ilike,
   isNotNull,
   isNull,
+  lt,
+  lte,
   sql,
 } from "drizzle-orm";
 import {
   calculateExpiryStatus,
+  getLocalDateString,
   roundQuantity,
   type ExpiryStatus,
   type InventoryItemDTO,
@@ -151,8 +156,57 @@ export const inventoryService = {
       conditions.push(ilike(inventoryItems.name, `%${query.search}%`));
     }
 
+    // Push expiryStatus and lowStockOnly filters into PostgreSQL SQL (fixes BUG-01)
+    if (query.expiryStatus) {
+      const todayLocal = getLocalDateString(settings.timezone);
+      const soonDate = new Date(`${todayLocal}T00:00:00Z`);
+      soonDate.setUTCDate(soonDate.getUTCDate() + settings.expiringSoonDays);
+      const soonLocal = soonDate.toISOString().slice(0, 10);
+
+      if (query.expiryStatus === "no_expiry") {
+        conditions.push(isNull(inventoryItems.expiryDate));
+      } else if (query.expiryStatus === "expired") {
+        conditions.push(
+          and(
+            isNotNull(inventoryItems.expiryDate),
+            lt(inventoryItems.expiryDate, todayLocal)
+          )!
+        );
+      } else if (query.expiryStatus === "expiring_soon") {
+        conditions.push(
+          and(
+            isNotNull(inventoryItems.expiryDate),
+            sql`${inventoryItems.expiryDate} >= ${todayLocal}`,
+            lte(inventoryItems.expiryDate, soonLocal)
+          )!
+        );
+      } else if (query.expiryStatus === "normal") {
+        conditions.push(
+          and(
+            isNotNull(inventoryItems.expiryDate),
+            gt(inventoryItems.expiryDate, soonLocal)
+          )!
+        );
+      }
+    }
+
+    if (query.lowStockOnly) {
+      conditions.push(
+        and(
+          sql`${inventoryItems.lowStockThreshold} > 0`,
+          sql`${inventoryItems.quantity} <= ${inventoryItems.lowStockThreshold}`
+        )!
+      );
+    }
+
     const orderCol = getOrderColumn(query.sortBy);
     const orderExpr = query.sortDir === "desc" ? desc(orderCol) : asc(orderCol);
+    const offset = (query.page - 1) * query.pageSize;
+
+    const [totalRow] = await db
+      .select({ total: count() })
+      .from(inventoryItems)
+      .where(and(...conditions));
 
     const rows = await db
       .select({
@@ -163,24 +217,15 @@ export const inventoryService = {
       .from(inventoryItems)
       .leftJoin(categories, eq(inventoryItems.categoryId, categories.id))
       .where(and(...conditions))
-      .orderBy(orderExpr, asc(inventoryItems.name));
+      .orderBy(orderExpr, asc(inventoryItems.name))
+      .limit(query.pageSize)
+      .offset(offset);
 
-    let dtos = rows.map((r) =>
+    const items = rows.map((r) =>
       toInventoryDTO(r, settings.timezone, settings.expiringSoonDays)
     );
 
-    if (query.expiryStatus) {
-      dtos = dtos.filter((d) => d.expiryStatus === query.expiryStatus);
-    }
-    if (query.lowStockOnly) {
-      dtos = dtos.filter((d) => d.isLowStock);
-    }
-
-    const total = dtos.length;
-    const offset = (query.page - 1) * query.pageSize;
-    const paged = dtos.slice(offset, offset + query.pageSize);
-
-    return { items: paged, total };
+    return { items, total: Number(totalRow?.total ?? 0) };
   },
 
   async getById(

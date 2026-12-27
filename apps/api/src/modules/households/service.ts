@@ -401,6 +401,7 @@ export const householdService = {
       userAgent: meta.userAgent,
     });
 
+    wsHub.unsubscribeUserFromHousehold(targetUserId, householdId);
     wsHub.publishToHousehold(householdId, "household.member.updated", {
       userId: targetUserId,
       removed: true,

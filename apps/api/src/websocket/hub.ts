@@ -74,6 +74,20 @@ export class HouseholdWsHub {
     }
   }
 
+  unsubscribeUserFromHousehold(userId: string, householdId: string): number {
+    const userSet = this.clientsByUser.get(userId);
+    if (!userSet) return 0;
+    let removed = 0;
+    for (const clientId of Array.from(userSet)) {
+      const client = this.clientsById.get(clientId);
+      if (client && client.subscribedHouseholds.has(householdId)) {
+        this.unsubscribe(clientId, householdId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
   disconnectUser(userId: string): void {
     const userSet = this.clientsByUser.get(userId);
     if (!userSet) return;

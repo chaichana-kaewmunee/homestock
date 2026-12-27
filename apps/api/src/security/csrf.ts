@@ -18,12 +18,27 @@ export function assertCsrfOrigin(request: Request): void {
   }
 
   const origin = request.headers.get("origin");
-  if (origin && !config.corsOrigins.includes(origin)) {
-    throw new AppError(
-      "CSRF_VALIDATION_FAILED",
-      "Cross-origin request rejected",
-      403
-    );
+  if (origin) {
+    if (!config.corsOrigins.includes(origin)) {
+      throw new AppError(
+        "CSRF_VALIDATION_FAILED",
+        "Cross-origin request rejected",
+        403
+      );
+    }
+    return;
+  }
+
+  // In production, state-changing requests missing Origin must carry the custom CSRF header
+  if (config.isProduction) {
+    const xRequestedWith = request.headers.get("x-requested-with");
+    if (xRequestedWith !== "XMLHttpRequest") {
+      throw new AppError(
+        "CSRF_VALIDATION_FAILED",
+        "Missing Origin or CSRF verification header",
+        403
+      );
+    }
   }
 }
 
