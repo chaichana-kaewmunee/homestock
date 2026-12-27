@@ -26,5 +26,3 @@ playwright-report/
 
 # SpannerCG local index cache
 .spannercg/
-
-.spannercg/ 
