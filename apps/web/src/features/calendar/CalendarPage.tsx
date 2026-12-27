@@ -8,6 +8,7 @@ import {
   Card,
   ExpiryBadge,
   PageHeader,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
@@ -15,6 +16,7 @@ import { useApp } from "../../lib/context";
 export function CalendarPage() {
   const { activeHousehold } = useApp();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
@@ -24,6 +26,7 @@ export function CalendarPage() {
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
+    setLoading(true);
     setError(null);
     try {
       const collected: InventoryItemDTO[] = [];
@@ -46,6 +49,8 @@ export function CalendarPage() {
           ? err.message
           : "Unable to load expiration calendar."
       );
+    } finally {
+      setLoading(false);
     }
   }, [activeHousehold]);
 
@@ -119,6 +124,16 @@ export function CalendarPage() {
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
+      {loading ? (
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="p-4 lg:col-span-2">
+            <Skeleton className="h-80 w-full" />
+          </Card>
+          <Card className="p-5">
+            <Skeleton className="h-40 w-full" />
+          </Card>
+        </div>
+      ) : (
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="p-4 lg:col-span-2">
           <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-stone-500 mb-2">
@@ -202,6 +217,7 @@ export function CalendarPage() {
           )}
         </Card>
       </div>
+      )}
     </div>
   );
 }

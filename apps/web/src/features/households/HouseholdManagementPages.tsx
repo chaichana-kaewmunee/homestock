@@ -14,8 +14,10 @@ import {
   Card,
   ConfirmDialog,
   Input,
+  Modal,
   PageHeader,
   Select,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
@@ -36,6 +38,8 @@ export function MembersPage() {
     null
   );
   const [removing, setRemoving] = useState(false);
+  const [selectedLog, setSelectedLog] = useState<AuditLogDTO | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const actorRole = activeHousehold?.role;
   const canManage = actorRole === "owner" || actorRole === "admin";
@@ -53,6 +57,7 @@ export function MembersPage() {
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
+    setLoading(true);
     setError(null);
     try {
       const mRes = await apiRequest<HouseholdMemberDTO[]>(
@@ -79,6 +84,8 @@ export function MembersPage() {
           ? err.message
           : "Unable to load household members."
       );
+    } finally {
+      setLoading(false);
     }
   }, [activeHousehold, canManage, auditPage]);
 
@@ -202,6 +209,12 @@ export function MembersPage() {
 
       <Card className="p-6">
         <h2 className="text-base font-semibold mb-4">Household Members</h2>
+        {loading ? (
+          <div className="space-y-3">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-2/3" />
+          </div>
+        ) : (
         <div className="divide-y divide-stone-100">
           {members.map((m) => {
             const manageable = canModifyTarget(m);
@@ -253,6 +266,7 @@ export function MembersPage() {
             );
           })}
         </div>
+        )}
       </Card>
 
       {canManage && (
@@ -338,9 +352,18 @@ export function MembersPage() {
                       {log.actorName ?? "System"}
                     </span>
                   </div>
-                  <span className="text-xs text-stone-400">
-                    {new Date(log.createdAt).toLocaleString()}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-stone-400">
+                      {new Date(log.createdAt).toLocaleString()}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setSelectedLog(log)}
+                    >
+                      Details
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -383,6 +406,40 @@ export function MembersPage() {
         onConfirm={handleRemoveMember}
         onCancel={() => setMemberToRemove(null)}
       />
+
+      <Modal
+        open={Boolean(selectedLog)}
+        title="Audit Log Details"
+        onClose={() => setSelectedLog(null)}
+      >
+        {selectedLog && (
+          <div className="space-y-3 text-sm">
+            <div>
+              <span className="font-medium text-stone-700">Action: </span>
+              <span className="font-mono text-xs bg-stone-100 px-2 py-0.5 rounded">
+                {selectedLog.action}
+              </span>
+            </div>
+            <div>
+              <span className="font-medium text-stone-700">Actor: </span>
+              <span>{selectedLog.actorName ?? "System"}</span>
+            </div>
+            <div>
+              <span className="font-medium text-stone-700">Resource: </span>
+              <span>
+                {selectedLog.resourceType}
+                {selectedLog.resourceId ? ` (${selectedLog.resourceId})` : ""}
+              </span>
+            </div>
+            <div>
+              <span className="font-medium text-stone-700">Metadata:</span>
+              <pre className="mt-1 overflow-x-auto rounded-lg bg-stone-100 p-3 text-xs text-stone-800">
+                {JSON.stringify(selectedLog.metadata, null, 2)}
+              </pre>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

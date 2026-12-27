@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
+import type { DashboardSummaryDTO } from "@homestock/shared";
 import {
   Bell,
   Calendar,
@@ -16,6 +17,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { apiRequest } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 const NAV_GROUPS = [
@@ -50,10 +52,38 @@ export function AppLayout({ children }: { children: ReactNode }) {
     activeHousehold,
     selectHousehold,
     wsStatus,
+    lastWsEvent,
     logout,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!activeHousehold) {
+      setUnreadCount(0);
+      return;
+    }
+    if (
+      lastWsEvent &&
+      lastWsEvent.householdId !== activeHousehold.id
+    ) {
+      return;
+    }
+    let cancelled = false;
+    apiRequest<DashboardSummaryDTO>(
+      `/api/households/${activeHousehold.id}/dashboard`
+    )
+      .then((res) => {
+        if (!cancelled) setUnreadCount(res.data.unreadNotifications);
+      })
+      .catch(() => {
+        // Non-critical badge refresh
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeHousehold, lastWsEvent]);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -143,7 +173,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{label}</span>
+                <span className="flex-1">{label}</span>
+                {to === "/notifications" && unreadCount > 0 && (
+                  <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-brand-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white tabular-nums">
+                    {unreadCount > 99 ? "99+" : unreadCount}
+                    <span className="sr-only"> unread notifications</span>
+                  </span>
+                )}
               </NavLink>
             ))}
           </div>
@@ -226,10 +262,20 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </span>
           <NavLink
             to="/notifications"
-            aria-label="Notifications"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100"
+            aria-label={
+              unreadCount > 0
+                ? `Notifications (${unreadCount} unread)`
+                : "Notifications"
+            }
+            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-stone-700 hover:bg-stone-100"
           >
             <Bell className="h-5 w-5" />
+            {unreadCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full bg-brand-600 ring-2 ring-surface"
+              />
+            )}
           </NavLink>
         </header>
 

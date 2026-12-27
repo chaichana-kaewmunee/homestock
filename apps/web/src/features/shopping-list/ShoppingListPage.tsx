@@ -9,6 +9,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
@@ -18,19 +19,23 @@ type FilterStatus = "all" | ShoppingItemStatus;
 export function ShoppingListPage() {
   const { activeHousehold, lastWsEvent } = useApp();
   const [items, setItems] = useState<ShoppingItemDTO[]>([]);
+  const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [unit, setUnit] = useState("pcs");
+  const [notes, setNotes] = useState("");
   const [editing, setEditing] = useState<ShoppingItemDTO | null>(null);
   const [editName, setEditName] = useState("");
   const [editQuantity, setEditQuantity] = useState("1");
   const [editUnit, setEditUnit] = useState("pcs");
+  const [editNotes, setEditNotes] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
+    setLoading(true);
     setError(null);
     const qs = statusFilter === "all" ? "" : `?status=${statusFilter}`;
     try {
@@ -44,6 +49,8 @@ export function ShoppingListPage() {
           ? err.message
           : "Unable to load shopping list."
       );
+    } finally {
+      setLoading(false);
     }
   }, [activeHousehold, statusFilter]);
 
@@ -72,10 +79,12 @@ export function ShoppingListPage() {
           name,
           quantity: Number(quantity),
           unit,
+          notes: notes.trim() || null,
         }),
       });
       setName("");
       setQuantity("1");
+      setNotes("");
       await load();
     } catch (err) {
       setError(
@@ -91,6 +100,7 @@ export function ShoppingListPage() {
     setEditName(item.name);
     setEditQuantity(String(item.quantity));
     setEditUnit(item.unit);
+    setEditNotes(item.notes ?? "");
   };
 
   const handleEdit = async (e: FormEvent) => {
@@ -107,6 +117,7 @@ export function ShoppingListPage() {
             name: editName,
             quantity: Number(editQuantity),
             unit: editUnit,
+            notes: editNotes.trim() || null,
           }),
         }
       );
@@ -173,43 +184,48 @@ export function ShoppingListPage() {
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
       <Card className="p-5">
-        <form
-          onSubmit={handleAdd}
-          className="grid gap-3 sm:grid-cols-12 sm:items-end"
-        >
-          <div className="sm:col-span-6">
-            <Input
-              label="Item"
-              placeholder="e.g. Whole Milk"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
+        <form onSubmit={handleAdd} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
+            <div className="sm:col-span-6">
+              <Input
+                label="Item"
+                placeholder="e.g. Whole Milk"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Input
+                label="Qty"
+                type="number"
+                step="0.001"
+                min="0.001"
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Input
+                label="Unit"
+                required
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="submit" className="w-full">
+                Add
+              </Button>
+            </div>
           </div>
-          <div className="sm:col-span-2">
-            <Input
-              label="Qty"
-              type="number"
-              step="0.001"
-              min="0.001"
-              required
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <Input
-              label="Unit"
-              required
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <Button type="submit" className="w-full">
-              Add
-            </Button>
-          </div>
+          <Input
+            label="Notes"
+            placeholder="Optional brand, size, or store note"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
         </form>
       </Card>
 
@@ -235,7 +251,13 @@ export function ShoppingListPage() {
         ))}
       </div>
 
-      {items.length === 0 ? (
+      {loading ? (
+        <Card className="p-5 space-y-3">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-10 w-2/3" />
+        </Card>
+      ) : items.length === 0 ? (
         <EmptyState
           title="Shopping list is empty"
           description={
@@ -267,18 +289,23 @@ export function ShoppingListPage() {
                   {item.status === "purchased" && <Check className="h-3.5 w-3.5" />}
                 </button>
                 <div>
-                  <span
-                    className={`font-medium ${
-                      item.status === "purchased"
-                        ? "line-through text-stone-400"
-                        : "text-stone-900"
-                    }`}
-                  >
-                    {item.name}
-                  </span>
-                  <span className="ml-2 text-xs text-stone-500 tabular-nums">
-                    {item.quantity} {item.unit}
-                  </span>
+                  <div>
+                    <span
+                      className={`font-medium ${
+                        item.status === "purchased"
+                          ? "line-through text-stone-400"
+                          : "text-stone-900"
+                      }`}
+                    >
+                      {item.name}
+                    </span>
+                    <span className="ml-2 text-xs text-stone-500 tabular-nums">
+                      {item.quantity} {item.unit}
+                    </span>
+                  </div>
+                  {item.notes && (
+                    <p className="text-xs text-stone-500 mt-0.5">{item.notes}</p>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-1">
@@ -333,6 +360,12 @@ export function ShoppingListPage() {
               onChange={(e) => setEditUnit(e.target.value)}
             />
           </div>
+          <Input
+            label="Notes"
+            placeholder="Optional brand, size, or store note"
+            value={editNotes}
+            onChange={(e) => setEditNotes(e.target.value)}
+          />
           <div className="flex justify-end gap-2 pt-2">
             <Button
               type="button"

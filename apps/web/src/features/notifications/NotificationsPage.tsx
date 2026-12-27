@@ -10,6 +10,7 @@ import {
   Card,
   EmptyState,
   PageHeader,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
@@ -17,6 +18,7 @@ import { useApp } from "../../lib/context";
 export function NotificationsPage() {
   const { activeHousehold, lastWsEvent } = useApp();
   const [items, setItems] = useState<NotificationDTO[]>([]);
+  const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
   const [page, setPage] = useState(1);
   const [prefs, setPrefs] = useState<NotificationPreferencesDTO | null>(null);
@@ -24,6 +26,7 @@ export function NotificationsPage() {
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
+    setLoading(true);
     setError(null);
     try {
       const [notifRes, prefRes] = await Promise.all([
@@ -43,6 +46,8 @@ export function NotificationsPage() {
           ? err.message
           : "Unable to load notifications."
       );
+    } finally {
+      setLoading(false);
     }
   }, [activeHousehold, page]);
 
@@ -163,7 +168,13 @@ export function NotificationsPage() {
         </Card>
       )}
 
-      {items.length === 0 ? (
+      {loading ? (
+        <Card className="p-5 space-y-3">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-2/3" />
+        </Card>
+      ) : items.length === 0 ? (
         <EmptyState
           title="All caught up"
           description="You have no notifications for this household."

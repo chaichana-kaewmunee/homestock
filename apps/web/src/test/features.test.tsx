@@ -96,11 +96,8 @@ describe("Phase A-C Feature Components — Behavior", () => {
       </MemoryRouter>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("Beverages")).toBeInTheDocument();
-    });
-
-    await user.click(screen.getByRole("button", { name: "Edit Beverages" }));
+    const editBtn = await screen.findByRole("button", { name: "Edit Beverages" });
+    await user.click(editBtn);
     const editInput = within(screen.getByRole("dialog")).getByLabelText("Category name");
     await user.clear(editInput);
     await user.type(editInput, "Cold Drinks");
