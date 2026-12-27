@@ -10,14 +10,14 @@ import {
   getRequestMeta,
   requireAuth,
 } from "../../middleware/auth";
-import { rateLimiter } from "../../security/rate-limiter";
+import { distributedRateLimiter } from "../../security/rate-limiter";
 import { authService } from "./service";
 
 export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
   .post("/register", async ({ body, request, set, server }) => {
     const meta = getRequestMeta(request, server);
     const clientIp = getClientIp(request, server);
-    const limit = rateLimiter.check(
+    const limit = await distributedRateLimiter.check(
       `auth:register:${clientIp}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
@@ -56,12 +56,12 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
       );
     }
 
-    const ipLimit = rateLimiter.check(
+    const ipLimit = await distributedRateLimiter.check(
       `auth:login:ip:${clientIp}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
-    const emailLimit = rateLimiter.check(
+    const emailLimit = await distributedRateLimiter.check(
       `auth:login:email:${parsed.data.email}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds

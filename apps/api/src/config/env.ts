@@ -38,6 +38,7 @@ const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).default(1),
+  REDIS_URL: z.string().url().optional(),
   ENABLE_OPENAPI: z
     .enum(["true", "false"])
     .optional()
@@ -68,6 +69,7 @@ export interface AppConfig {
   logLevel: "debug" | "info" | "warn" | "error";
   trustProxy: boolean;
   trustProxyHops: number;
+  redisUrl?: string;
   enableOpenapi: boolean;
 }
 
@@ -146,6 +148,7 @@ function loadConfig(): AppConfig {
     logLevel: raw.LOG_LEVEL,
     trustProxy: raw.TRUST_PROXY,
     trustProxyHops: raw.TRUST_PROXY_HOPS,
+    redisUrl: raw.REDIS_URL,
     enableOpenapi: raw.ENABLE_OPENAPI ?? !isProduction,
   };
 }

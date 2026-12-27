@@ -1,3 +1,6 @@
+import { RedisClient } from "bun";
+import { logger } from "../lib/logger";
+
 export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
@@ -8,6 +11,20 @@ interface Bucket {
   count: number;
   resetAtMs: number;
 }
+
+// Atomic sliding-window increment + TTL initialization in Redis (prevents multi-replica races)
+const REDIS_RATE_LIMIT_LUA = `
+local current = redis.call("INCR", KEYS[1])
+if current == 1 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+end
+local pttl = redis.call("PTTL", KEYS[1])
+if pttl < 0 then
+  redis.call("PEXPIRE", KEYS[1], ARGV[1])
+  pttl = tonumber(ARGV[1])
+end
+return {current, pttl}
+`;
 
 export class SlidingWindowRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
@@ -51,4 +68,70 @@ export class SlidingWindowRateLimiter {
   }
 }
 
+export class DistributedRateLimiter {
+  private readonly fallback = new SlidingWindowRateLimiter();
+  private client: RedisClient | null = null;
+  private warnedFallback = false;
+
+  constructor(private readonly keyPrefix = "homestock:rl:") {}
+
+  async connect(redisUrl: string): Promise<void> {
+    const client = new RedisClient(redisUrl);
+    await client.connect();
+    this.client = client;
+    this.warnedFallback = false;
+  }
+
+  async close(): Promise<void> {
+    if (this.client) {
+      this.client.close();
+      this.client = null;
+    }
+  }
+
+  async check(
+    key: string,
+    maxRequests: number,
+    windowSeconds: number
+  ): Promise<RateLimitResult> {
+    if (!this.client) {
+      return this.fallback.check(key, maxRequests, windowSeconds);
+    }
+
+    const windowMs = Math.max(1000, windowSeconds * 1000);
+    const fullKey = `${this.keyPrefix}${key}`;
+
+    try {
+      const raw = await this.client.send("EVAL", [
+        REDIS_RATE_LIMIT_LUA,
+        "1",
+        fullKey,
+        String(windowMs),
+      ]);
+      const pair = Array.isArray(raw) ? raw : [];
+      const current = Number(pair[0] ?? 1);
+      const pttl = Math.max(0, Number(pair[1] ?? windowMs));
+      const allowed = current <= maxRequests;
+      return {
+        allowed,
+        remaining: Math.max(0, maxRequests - current),
+        resetAtMs: Date.now() + pttl,
+      };
+    } catch (err: unknown) {
+      if (!this.warnedFallback) {
+        this.warnedFallback = true;
+        logger.warn("Redis rate limiter unavailable; falling back to in-memory", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return this.fallback.check(key, maxRequests, windowSeconds);
+    }
+  }
+
+  resetLocal(): void {
+    this.fallback.reset();
+  }
+}
+
 export const rateLimiter = new SlidingWindowRateLimiter();
+export const distributedRateLimiter = new DistributedRateLimiter();

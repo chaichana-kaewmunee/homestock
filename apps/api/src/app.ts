@@ -21,7 +21,7 @@ import { shoppingListRoutes } from "./modules/shopping-list/routes";
 import { userRoutes } from "./modules/users/routes";
 import { getClientIp } from "./middleware/auth";
 import { assertCsrfOrigin } from "./security/csrf";
-import { rateLimiter } from "./security/rate-limiter";
+import { distributedRateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
 import { getWorkerStats } from "./workers/notification-worker";
 
@@ -56,7 +56,7 @@ export function createApp() {
     : baseApp;
 
   return appWithDocs
-    .onRequest(({ request, set, server }) => {
+    .onRequest(async ({ request, set, server }) => {
       const requestId = request.headers.get("x-request-id") ?? randomUUID();
       set.headers["X-Request-Id"] = requestId;
       set.headers["X-Content-Type-Options"] = "nosniff";
@@ -88,7 +88,7 @@ export function createApp() {
         assertCsrfOrigin(request);
 
         const ip = getClientIp(request, server);
-        const globalLimit = rateLimiter.check(
+        const globalLimit = await distributedRateLimiter.check(
           `global:${ip}`,
           config.rateLimitMax,
           config.rateLimitWindowSeconds
