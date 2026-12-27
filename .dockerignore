@@ -1,0 +1,15 @@
+.git
+.github
+.spannercg
+node_modules
+**/node_modules
+dist
+**/dist
+coverage
+**/coverage
+test-results
+playwright-report
+.env
+.env.*
+!.env.example
+*.log
