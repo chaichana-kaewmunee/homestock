@@ -1,8 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { LoginPage, RegisterPage } from "../features/auth/AuthPages";
+import { LoginPage, ProfilePage, RegisterPage } from "../features/auth/AuthPages";
 import { AppProvider } from "../lib/context";
 
 describe("Authentication Pages — Behavior", () => {
@@ -59,8 +59,8 @@ describe("Authentication Pages — Behavior", () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
-  it("renders RegisterPage form fields and password guidance", () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+  it("renders RegisterPage form fields and password guidance", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
           success: false,
@@ -78,11 +78,97 @@ describe("Authentication Pages — Behavior", () => {
       </MemoryRouter>
     );
 
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/me"),
+        expect.anything()
+      );
+    });
+
     expect(screen.getByLabelText("Full name")).toBeRequired();
     expect(screen.getByLabelText("Email")).toBeRequired();
     expect(screen.getByLabelText("Password")).toBeRequired();
     expect(
       screen.getByText(/Minimum 8 characters/i)
     ).toBeInTheDocument();
+  });
+
+  it("ProfilePage: confirms logout-all via dialog, supports cancel, and does not call /logout afterwards", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "user-1",
+                name: "Test User",
+                email: "test@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/auth/logout-all") && init?.method === "POST") {
+        return new Response(JSON.stringify({ success: true, data: { revoked: 2 } }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ success: true, data: {} }), { status: 200 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/profile"]}>
+        <AppProvider>
+          <Routes>
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/login" element={<div>Login destination</div>} />
+          </Routes>
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const triggerBtn = await screen.findByRole("button", {
+      name: "Logout all devices",
+    });
+
+    // Open confirmation dialog and cancel — should NOT call logout-all
+    await user.click(triggerBtn);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("Sign out of all devices?");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.stringContaining("/api/auth/logout-all"),
+      expect.anything()
+    );
+
+    // Open again and confirm — calls logout-all once and navigates to /login without calling /api/auth/logout
+    await user.click(triggerBtn);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Logout all devices",
+      })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Login destination")).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/auth/logout-all"),
+      expect.objectContaining({ method: "POST" })
+    );
+    const calledUrls = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(calledUrls.some((u) => u.endsWith("/api/auth/logout"))).toBe(false);
   });
 });

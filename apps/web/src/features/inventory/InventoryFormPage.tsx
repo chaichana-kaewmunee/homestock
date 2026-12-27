@@ -9,6 +9,7 @@ import {
   Input,
   PageHeader,
   Select,
+  Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
@@ -30,30 +31,56 @@ export function InventoryFormPage() {
   const [expiryDate, setExpiryDate] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [loadingInitial, setLoadingInitial] = useState(Boolean(itemId));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!activeHousehold) return;
-    void apiRequest<CategoryDTO[]>(
-      `/api/households/${activeHousehold.id}/categories`
-    ).then((r) => setCategories(r.data));
+    let cancelled = false;
+    setError(null);
+    if (itemId) setLoadingInitial(true);
 
-    if (itemId) {
-      void apiRequest<InventoryItemDTO>(
-        `/api/households/${activeHousehold.id}/inventory/${itemId}`
-      ).then((r) => {
-        const d = r.data;
-        setName(d.name);
-        setCategoryId(d.categoryId ?? "");
-        setLocation(d.location);
-        setQuantity(String(d.quantity));
-        setUnit(d.unit);
-        setLowStockThreshold(String(d.lowStockThreshold));
-        setPurchaseDate(d.purchaseDate ?? "");
-        setExpiryDate(d.expiryDate ?? "");
-        setNotes(d.notes ?? "");
-      });
-    }
+    const loadForm = async () => {
+      try {
+        const catRes = await apiRequest<CategoryDTO[]>(
+          `/api/households/${activeHousehold.id}/categories`
+        );
+        if (!cancelled) setCategories(catRes.data);
+
+        if (itemId) {
+          const itemRes = await apiRequest<InventoryItemDTO>(
+            `/api/households/${activeHousehold.id}/inventory/${itemId}`
+          );
+          if (!cancelled) {
+            const d = itemRes.data;
+            setName(d.name);
+            setCategoryId(d.categoryId ?? "");
+            setLocation(d.location);
+            setQuantity(String(d.quantity));
+            setUnit(d.unit);
+            setLowStockThreshold(String(d.lowStockThreshold));
+            setPurchaseDate(d.purchaseDate ?? "");
+            setExpiryDate(d.expiryDate ?? "");
+            setNotes(d.notes ?? "");
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiClientError
+              ? err.message
+              : "Unable to load item details."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingInitial(false);
+      }
+    };
+
+    void loadForm();
+    return () => {
+      cancelled = true;
+    };
   }, [activeHousehold, itemId]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -129,6 +156,13 @@ export function InventoryFormPage() {
       />
 
       <Card className="p-6">
+        {loadingInitial ? (
+          <div className="space-y-4">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-2/3" />
+          </div>
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
           {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
@@ -240,6 +274,7 @@ export function InventoryFormPage() {
             </Button>
           </div>
         </form>
+        )}
       </Card>
     </div>
   );

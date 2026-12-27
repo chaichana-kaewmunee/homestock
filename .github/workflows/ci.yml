@@ -76,7 +76,18 @@ jobs:
       - name: Install Playwright Chromium & Run Real-Stack E2E Tests
         run: |
           bunx playwright install --with-deps chromium
+          if ! ls e2e/visual-regression.spec.ts-snapshots/*-chromium-linux.png >/dev/null 2>&1; then
+            echo "::warning::Linux visual regression baselines (*-chromium-linux.png) are not committed yet; overflow checks will run strictly and rendered screenshots will be uploaded as an artifact."
+          fi
           bun run test:e2e
+
+      - name: Upload Playwright screenshots / failure artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-test-results
+          path: test-results/
+          if-no-files-found: ignore
 
       - name: Dependency Security Audit (bun audit)
         run: bun audit
