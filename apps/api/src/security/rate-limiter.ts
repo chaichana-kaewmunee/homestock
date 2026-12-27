@@ -89,6 +89,16 @@ export class DistributedRateLimiter {
     }
   }
 
+  async isHealthy(): Promise<boolean> {
+    if (!this.client) return false;
+    try {
+      const pong = await this.client.send("PING", []);
+      return String(pong).toUpperCase() === "PONG";
+    } catch {
+      return false;
+    }
+  }
+
   async check(
     key: string,
     maxRequests: number,
@@ -108,6 +118,10 @@ export class DistributedRateLimiter {
         fullKey,
         String(windowMs),
       ]);
+      if (this.warnedFallback) {
+        this.warnedFallback = false;
+        logger.info("Redis rate limiter recovered");
+      }
       const pair = Array.isArray(raw) ? raw : [];
       const current = Number(pair[0] ?? 1);
       const pttl = Math.max(0, Number(pair[1] ?? windowMs));

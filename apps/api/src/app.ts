@@ -139,8 +139,13 @@ export function createApp() {
         set.status = 503;
         return fail("INTERNAL_SERVER_ERROR", "Database is not ready");
       }
+      const redisStatus = config.redisUrl
+        ? (await distributedRateLimiter.isHealthy())
+          ? "connected"
+          : "degraded"
+        : "disabled";
       const worker = await getWorkerStats().catch(() => null);
-      return ok({ status: "ready", database: "connected", worker });
+      return ok({ status: "ready", database: "connected", redis: redisStatus, worker });
     })
     .use(authRoutes)
     .use(userRoutes)

@@ -5,7 +5,7 @@ import { householdMembers, invitations } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
 import { authorizationService } from "../../security/authorization";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
-import { rateLimiter } from "../../security/rate-limiter";
+import { distributedRateLimiter } from "../../security/rate-limiter";
 import { wsHub } from "../../websocket/hub";
 import { auditLogService } from "../audit-logs/service";
 
@@ -56,7 +56,11 @@ export const invitationService = {
       "members:invite"
     );
 
-    const limit = rateLimiter.check(`invite:create:${householdId}`, 20, 3600);
+    const limit = await distributedRateLimiter.check(
+      `invite:create:${householdId}`,
+      20,
+      3600
+    );
     if (!limit.allowed) {
       throw AppError.rateLimited("Invitation limit reached; please try again later");
     }

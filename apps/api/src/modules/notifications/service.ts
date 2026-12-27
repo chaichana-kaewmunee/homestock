@@ -116,11 +116,15 @@ export const notificationService = {
       )
       .limit(1);
 
-    wsHub.publishToHousehold(householdId, "notification.updated", {
-      notificationId: notif.id,
+    wsHub.publishToUserInHousehold(
       userId,
-      isRead: true,
-    });
+      householdId,
+      "notification.updated",
+      {
+        notificationId: notif.id,
+        isRead: true,
+      }
+    );
 
     return toDTO(notif, readRow?.readAt ?? now);
   },
@@ -145,10 +149,14 @@ export const notificationService = {
     `);
 
     if (inserted.length > 0) {
-      wsHub.publishToHousehold(householdId, "notification.updated", {
+      wsHub.publishToUserInHousehold(
         userId,
-        allRead: true,
-      });
+        householdId,
+        "notification.updated",
+        {
+          allRead: true,
+        }
+      );
     }
 
     return inserted.length;

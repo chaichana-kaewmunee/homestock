@@ -4,9 +4,11 @@ set -euo pipefail
 # HomeStock — Scheduled Encrypted PostgreSQL Backup Script (Gate B)
 # Required env:
 #   SOURCE_DB_URL     - PostgreSQL connection string
-#   BACKUP_DIR        - Local directory to write backups (default: /backups)
-#   BACKUP_PUBLIC_KEY - Optional age recipient public key (strongly recommended in prod)
-#   BACKUP_RETENTION_DAYS - Local retention in days (default: 14)
+#   BACKUP_PUBLIC_KEY - age recipient public key (required unless BACKUP_ALLOW_UNENCRYPTED=true)
+# Optional env:
+#   BACKUP_DIR              - Local directory to write backups (default: /backups)
+#   BACKUP_RETENTION_DAYS   - Local retention in days (default: 14)
+#   BACKUP_ALLOW_UNENCRYPTED - Set "true" only for disposable local testing
 
 : "${SOURCE_DB_URL:?SOURCE_DB_URL is required}"
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
@@ -14,8 +16,20 @@ BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RAW_DUMP="${BACKUP_DIR}/homestock-${TIMESTAMP}.dump"
 
+if [[ -z "${BACKUP_PUBLIC_KEY:-}" && "${BACKUP_ALLOW_UNENCRYPTED:-false}" != "true" ]]; then
+  echo "ERROR: BACKUP_PUBLIC_KEY is required (set BACKUP_ALLOW_UNENCRYPTED=true only for local testing)" >&2
+  exit 1
+fi
+
 mkdir -p "${BACKUP_DIR}"
 chmod 700 "${BACKUP_DIR}"
+
+cleanup() {
+  if [[ -n "${BACKUP_PUBLIC_KEY:-}" && -f "${RAW_DUMP}" ]]; then
+    rm -f "${RAW_DUMP}"
+  fi
+}
+trap cleanup EXIT
 
 echo "[$(date -u +%FT%TZ)] Creating custom-format pg_dump..."
 pg_dump --format=custom --no-owner --no-privileges --file="${RAW_DUMP}" "${SOURCE_DB_URL}"

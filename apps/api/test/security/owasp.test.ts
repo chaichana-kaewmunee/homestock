@@ -357,4 +357,54 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(openApiProc.exitCode).toBe(0);
     expect(openApiProc.stdout.toString().trim()).toBe("404");
   });
+
+  it("NEW-AUD-05: publishToUserInHousehold delivers per-user events strictly to the target user", () => {
+    const hub = new HouseholdWsHub();
+    const userAEvents: string[] = [];
+    const userBEvents: string[] = [];
+    hub.register({
+      id: "ws-a",
+      userId: "user-a",
+      subscribedHouseholds: new Set(),
+      send: (d) => userAEvents.push(d),
+      close: () => {},
+    });
+    hub.register({
+      id: "ws-b",
+      userId: "user-b",
+      subscribedHouseholds: new Set(),
+      send: (d) => userBEvents.push(d),
+      close: () => {},
+    });
+    hub.subscribe("ws-a", "hh-1");
+    hub.subscribe("ws-b", "hh-1");
+
+    const sent = hub.publishToUserInHousehold("user-a", "hh-1", "notification.updated", {
+      notificationId: "n-1",
+      isRead: true,
+    });
+    expect(sent).toBe(1);
+    expect(userAEvents.length).toBe(1);
+    expect(userBEvents.length).toBe(0);
+  });
+
+  it("NEW-AUD-02 & NEW-AUD-03: docker-compose requires REDIS_PASSWORD and scheduled-backup enforces encryption & trap cleanup", async () => {
+    const composeText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/docker-compose.prod.yml`
+    ).text();
+    expect(composeText).toContain("--requirepass");
+    expect(composeText).toContain("REDIS_PASSWORD:?required");
+
+    const nginxText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/nginx.prod.conf`
+    ).text();
+    expect(nginxText).toContain("ECDHE-ECDSA-AES128-GCM-SHA256");
+    expect(nginxText).toContain("proxy_hide_header Content-Security-Policy;");
+
+    const backupScript = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/scripts/scheduled-backup.sh`
+    ).text();
+    expect(backupScript).toContain("trap cleanup EXIT");
+    expect(backupScript).toContain("BACKUP_ALLOW_UNENCRYPTED");
+  });
 });

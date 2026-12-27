@@ -9,9 +9,27 @@ import { startNotificationWorker } from "./workers/notification-worker";
 const app = createApp();
 
 if (config.redisUrl) {
-  await distributedRateLimiter.connect(config.redisUrl);
-  await wsHub.attachRedis(config.redisUrl);
-  logger.info("Redis multi-instance adapters connected");
+  let connected = false;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await distributedRateLimiter.connect(config.redisUrl);
+      await wsHub.attachRedis(config.redisUrl);
+      connected = true;
+      logger.info("Redis multi-instance adapters connected", { attempt });
+      break;
+    } catch (err: unknown) {
+      logger.warn("Redis connection attempt failed", {
+        attempt,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+  }
+  if (!connected) {
+    logger.warn("Proceeding with single-instance in-memory fallback until Redis is reachable");
+  }
 }
 
 const stopWorker = startNotificationWorker();

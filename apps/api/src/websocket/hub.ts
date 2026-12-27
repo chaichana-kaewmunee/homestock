@@ -19,6 +19,7 @@ const WS_CONTROL_CHANNEL = "homestock:ws:control";
 interface RedisEventMessage {
   originId: string;
   householdId: string;
+  targetUserId?: string;
   serialized: string;
 }
 
@@ -58,7 +59,7 @@ export class HouseholdWsHub {
       try {
         const parsed = JSON.parse(message) as RedisEventMessage;
         if (!parsed || parsed.originId === this.instanceId) return;
-        this.deliverLocal(parsed.householdId, parsed.serialized);
+        this.deliverLocal(parsed.householdId, parsed.serialized, parsed.targetUserId);
       } catch (err: unknown) {
         logger.warn("Failed to process Redis WS event message", {
           error: err instanceof Error ? err.message : String(err),
@@ -231,7 +232,11 @@ export class HouseholdWsHub {
     });
   }
 
-  private deliverLocal(householdId: string, serialized: string): number {
+  private deliverLocal(
+    householdId: string,
+    serialized: string,
+    targetUserId?: string
+  ): number {
     const subscribers = this.clientsByHousehold.get(householdId);
     if (!subscribers || subscribers.size === 0) return 0;
 
@@ -240,6 +245,9 @@ export class HouseholdWsHub {
       const client = this.clientsById.get(clientId);
       if (!client) {
         subscribers.delete(clientId);
+        continue;
+      }
+      if (targetUserId && client.userId !== targetUserId) {
         continue;
       }
       try {
@@ -289,6 +297,42 @@ export class HouseholdWsHub {
         .publish(WS_EVENTS_CHANNEL, JSON.stringify(message))
         .catch((err: unknown) => {
           logger.warn("Failed to publish Redis WS event", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+    }
+
+    return localSent;
+  }
+
+  publishToUserInHousehold<TPayload extends Record<string, unknown>>(
+    userId: string,
+    householdId: string,
+    event: WsEventType,
+    payload: TPayload
+  ): number {
+    const envelope: WsEventEnvelope<TPayload> = {
+      event,
+      eventId: randomUUID(),
+      householdId,
+      occurredAt: new Date().toISOString(),
+      payload,
+    };
+
+    const serialized = JSON.stringify(envelope);
+    const localSent = this.deliverLocal(householdId, serialized, userId);
+
+    if (this.redisPub) {
+      const message: RedisEventMessage = {
+        originId: this.instanceId,
+        householdId,
+        targetUserId: userId,
+        serialized,
+      };
+      void this.redisPub
+        .publish(WS_EVENTS_CHANNEL, JSON.stringify(message))
+        .catch((err: unknown) => {
+          logger.warn("Failed to publish targeted Redis WS event", {
             error: err instanceof Error ? err.message : String(err),
           });
         });

@@ -128,4 +128,37 @@ describe.skipIf(!redisAvailable)("Redis Multi-Instance Scaling", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(eventsAfterEvict.length).toBe(0);
   });
+
+  it("NEW-AUD-05 & NEW-AUD-04: targeted publish reaches only target user across instances and isHealthy reports true", async () => {
+    expect(await rlA.isHealthy()).toBe(true);
+    expect(await rlB.isHealthy()).toBe(true);
+
+    const userAOnB: string[] = [];
+    const userBOnB: string[] = [];
+    hubB.register({
+      id: "b-user-a",
+      userId: "target-a",
+      subscribedHouseholds: new Set(),
+      send: (d) => userAOnB.push(d),
+      close: () => {},
+    });
+    hubB.register({
+      id: "b-user-b",
+      userId: "target-b",
+      subscribedHouseholds: new Set(),
+      send: (d) => userBOnB.push(d),
+      close: () => {},
+    });
+    hubB.subscribe("b-user-a", "hh-targeted");
+    hubB.subscribe("b-user-b", "hh-targeted");
+
+    hubA.publishToUserInHousehold("target-a", "hh-targeted", "notification.updated", {
+      notificationId: "notif-99",
+      isRead: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(userAOnB.length).toBe(1);
+    expect(userBOnB.length).toBe(0);
+  });
 });
