@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
+import { Trash2 } from "lucide-react";
 import type {
   AuditLogDTO,
   HouseholdMemberDTO,
+  HouseholdRole,
   InvitationDTO,
+  PaginationMeta,
 } from "@homestock/shared";
 import {
   Alert,
   Button,
   Card,
+  ConfirmDialog,
   Input,
   PageHeader,
   Select,
@@ -17,47 +21,127 @@ import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function MembersPage() {
-  const { activeHousehold } = useApp();
+  const { activeHousehold, user } = useApp();
   const [members, setMembers] = useState<HouseholdMemberDTO[]>([]);
   const [invitations, setInvitations] = useState<InvitationDTO[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
+  const [auditMeta, setAuditMeta] = useState<PaginationMeta | null>(null);
+  const [auditPage, setAuditPage] = useState(1);
   const [invitedEmail, setInvitedEmail] = useState("");
   const [role, setRole] = useState<"member" | "admin">("member");
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [memberToRemove, setMemberToRemove] = useState<HouseholdMemberDTO | null>(
+    null
+  );
+  const [removing, setRemoving] = useState(false);
 
-  const canManage =
-    activeHousehold?.role === "owner" || activeHousehold?.role === "admin";
+  const actorRole = activeHousehold?.role;
+  const canManage = actorRole === "owner" || actorRole === "admin";
+  const isOwner = actorRole === "owner";
+
+  const canModifyTarget = (target: HouseholdMemberDTO): boolean => {
+    if (!canManage) return false;
+    if (target.userId === user?.id && members.filter((m) => m.role === "owner").length <= 1) {
+      return false;
+    }
+    if (isOwner) return true;
+    // Admins cannot modify or remove owners
+    return target.role !== "owner";
+  };
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
-    const mRes = await apiRequest<HouseholdMemberDTO[]>(
-      `/api/households/${activeHousehold.id}/members`
-    );
-    setMembers(mRes.data);
+    setError(null);
+    try {
+      const mRes = await apiRequest<HouseholdMemberDTO[]>(
+        `/api/households/${activeHousehold.id}/members`
+      );
+      setMembers(mRes.data);
 
-    if (canManage) {
-      const [iRes, aRes] = await Promise.all([
-        apiRequest<InvitationDTO[]>(
-          `/api/households/${activeHousehold.id}/invitations`
-        ),
-        apiRequest<AuditLogDTO[]>(
-          `/api/households/${activeHousehold.id}/audit-logs?pageSize=20`
-        ),
-      ]);
-      setInvitations(iRes.data);
-      setAuditLogs(aRes.data);
+      if (canManage) {
+        const [iRes, aRes] = await Promise.all([
+          apiRequest<InvitationDTO[]>(
+            `/api/households/${activeHousehold.id}/invitations`
+          ),
+          apiRequest<AuditLogDTO[], PaginationMeta>(
+            `/api/households/${activeHousehold.id}/audit-logs?page=${auditPage}&pageSize=20`
+          ),
+        ]);
+        setInvitations(iRes.data);
+        setAuditLogs(aRes.data);
+        setAuditMeta(aRes.meta);
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load household members."
+      );
     }
-  }, [activeHousehold, canManage]);
+  }, [activeHousehold, canManage, auditPage]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const handleRoleChange = async (
+    member: HouseholdMemberDTO,
+    newRole: HouseholdRole
+  ) => {
+    if (!activeHousehold || newRole === member.role) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/members/${member.userId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ role: newRole }),
+        }
+      );
+      setFeedback(`Updated ${member.name}'s role to ${newRole}.`);
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to update member role."
+      );
+    }
+  };
+
+  const handleRemoveMember = async () => {
+    if (!activeHousehold || !memberToRemove) return;
+    setRemoving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/members/${memberToRemove.userId}`,
+        { method: "DELETE" }
+      );
+      setFeedback(`Removed ${memberToRemove.name} from the household.`);
+      setMemberToRemove(null);
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to remove member."
+      );
+      setMemberToRemove(null);
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeHousehold) return;
     setError(null);
+    setFeedback(null);
     setCreatedToken(null);
     try {
       const res = await apiRequest<{
@@ -79,11 +163,20 @@ export function MembersPage() {
 
   const revokeInvite = async (id: string) => {
     if (!activeHousehold) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/invitations/${id}`,
-      { method: "DELETE" }
-    );
-    await load();
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/invitations/${id}`,
+        { method: "DELETE" }
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to revoke invitation."
+      );
+    }
   };
 
   return (
@@ -92,7 +185,14 @@ export function MembersPage() {
         title="Members & Invitations"
         subtitle={activeHousehold?.name}
       />
-      {error && <Alert message={error} />}
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {feedback && (
+        <Alert
+          variant="success"
+          message={feedback}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
       {createdToken && (
         <Alert
           variant="success"
@@ -103,17 +203,55 @@ export function MembersPage() {
       <Card className="p-6">
         <h2 className="text-base font-semibold mb-4">Household Members</h2>
         <div className="divide-y divide-stone-100">
-          {members.map((m) => (
-            <div key={m.userId} className="flex items-center justify-between py-3">
-              <div>
-                <div className="font-medium text-stone-900">{m.name}</div>
-                <div className="text-xs text-stone-500">{m.email}</div>
+          {members.map((m) => {
+            const manageable = canModifyTarget(m);
+            return (
+              <div
+                key={m.userId}
+                className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div>
+                  <div className="font-medium text-stone-900">
+                    {m.name}
+                    {m.userId === user?.id && (
+                      <span className="ml-2 text-xs text-stone-500">(You)</span>
+                    )}
+                  </div>
+                  <div className="text-xs text-stone-500">{m.email}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {manageable ? (
+                    <select
+                      aria-label={`Role for ${m.name}`}
+                      value={m.role}
+                      onChange={(e) =>
+                        void handleRoleChange(m, e.target.value as HouseholdRole)
+                      }
+                      className="min-h-[34px] rounded-lg border border-stone-300 bg-surface px-2.5 py-1 text-xs font-medium capitalize text-stone-700"
+                    >
+                      <option value="member">Member</option>
+                      <option value="admin">Admin</option>
+                      {isOwner && <option value="owner">Owner</option>}
+                    </select>
+                  ) : (
+                    <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium capitalize text-stone-700">
+                      {m.role}
+                    </span>
+                  )}
+                  {manageable && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remove ${m.name}`}
+                      onClick={() => setMemberToRemove(m)}
+                    >
+                      <Trash2 className="h-4 w-4 text-rose-600" />
+                    </Button>
+                  )}
+                </div>
               </div>
-              <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-medium capitalize text-stone-700">
-                {m.role}
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
@@ -121,7 +259,10 @@ export function MembersPage() {
         <>
           <Card className="p-6">
             <h2 className="text-base font-semibold mb-4">Invite Member</h2>
-            <form onSubmit={handleInvite} className="grid gap-3 sm:grid-cols-12 sm:items-end">
+            <form
+              onSubmit={handleInvite}
+              className="grid gap-3 sm:grid-cols-12 sm:items-end"
+            >
               <div className="sm:col-span-6">
                 <Input
                   label="Email address"
@@ -151,7 +292,10 @@ export function MembersPage() {
             {invitations.length > 0 && (
               <div className="mt-5 divide-y divide-stone-100">
                 {invitations.map((inv) => (
-                  <div key={inv.id} className="flex items-center justify-between py-2.5 text-sm">
+                  <div
+                    key={inv.id}
+                    className="flex items-center justify-between py-2.5 text-sm"
+                  >
                     <div>
                       <span className="font-medium">{inv.invitedEmail}</span>
                       <span className="ml-2 text-xs text-stone-500">
@@ -167,7 +311,7 @@ export function MembersPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => revokeInvite(inv.id)}
+                        onClick={() => void revokeInvite(inv.id)}
                       >
                         Revoke
                       </Button>
@@ -182,7 +326,10 @@ export function MembersPage() {
             <h2 className="text-base font-semibold mb-4">Audit Logs</h2>
             <div className="divide-y divide-stone-100 text-sm">
               {auditLogs.map((log) => (
-                <div key={log.id} className="flex items-center justify-between py-2.5">
+                <div
+                  key={log.id}
+                  className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                >
                   <div>
                     <span className="font-mono text-xs bg-stone-100 px-2 py-0.5 rounded">
                       {log.action}
@@ -197,9 +344,45 @@ export function MembersPage() {
                 </div>
               ))}
             </div>
+            {auditMeta && auditMeta.totalPages > 1 && (
+              <div className="mt-4 flex items-center justify-between border-t border-stone-200 pt-3 text-sm">
+                <span className="text-stone-600 tabular-nums">
+                  Page {auditMeta.page} of {auditMeta.totalPages} ({auditMeta.total} events)
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={auditPage <= 1}
+                    onClick={() => setAuditPage((p) => p - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={auditPage >= auditMeta.totalPages}
+                    onClick={() => setAuditPage((p) => p + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(memberToRemove)}
+        title={`Remove "${memberToRemove?.name ?? ""}"?`}
+        description="They will lose access to this household immediately and be disconnected from real-time updates."
+        confirmLabel="Remove member"
+        variant="danger"
+        loading={removing}
+        onConfirm={handleRemoveMember}
+        onCancel={() => setMemberToRemove(null)}
+      />
     </div>
   );
 }
@@ -214,7 +397,12 @@ export function HouseholdSettingsPage() {
   const [expiringSoonDays, setExpiringSoonDays] = useState(
     String(activeHousehold?.expiringSoonDays ?? 7)
   );
-  const [message, setMessage] = useState<{ variant: "success" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    variant: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (activeHousehold) {
@@ -253,18 +441,38 @@ export function HouseholdSettingsPage() {
 
   const handleDelete = async () => {
     if (!activeHousehold) return;
-    if (!window.confirm("Delete this household and all its data?")) return;
-    await apiRequest(`/api/households/${activeHousehold.id}`, {
-      method: "DELETE",
-    });
-    await refreshHouseholds();
-    navigate("/households");
+    setDeleting(true);
+    setMessage(null);
+    try {
+      await apiRequest(`/api/households/${activeHousehold.id}`, {
+        method: "DELETE",
+      });
+      await refreshHouseholds();
+      navigate("/households");
+    } catch (err) {
+      setMessage({
+        variant: "error",
+        text:
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to delete household.",
+      });
+      setDeleteOpen(false);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
     <div className="max-w-2xl space-y-6">
       <PageHeader title="Household Settings" subtitle={activeHousehold?.name} />
-      {message && <Alert variant={message.variant} message={message.text} />}
+      {message && (
+        <Alert
+          variant={message.variant}
+          message={message.text}
+          onDismiss={() => setMessage(null)}
+        />
+      )}
       <Card className="p-6">
         <form onSubmit={handleSave} className="space-y-4">
           <Input
@@ -305,11 +513,22 @@ export function HouseholdSettingsPage() {
               Permanently remove this household and all associated items.
             </p>
           </div>
-          <Button variant="danger" onClick={handleDelete}>
+          <Button variant="danger" onClick={() => setDeleteOpen(true)}>
             Delete
           </Button>
         </Card>
       )}
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title={`Delete "${activeHousehold?.name ?? "household"}"?`}
+        description="This permanently deletes the household and all associated inventory, categories, notifications, and shopping list items. This action cannot be undone."
+        confirmLabel="Delete household"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteOpen(false)}
+      />
     </div>
   );
 }

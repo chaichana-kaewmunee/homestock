@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { InventoryItemDTO } from "@homestock/shared";
-import { Button, Card, ExpiryBadge, PageHeader } from "../../components/ui/index";
-import { apiRequest } from "../../lib/api";
+import type { InventoryItemDTO, PaginationMeta } from "@homestock/shared";
+import {
+  Alert,
+  Button,
+  Card,
+  ExpiryBadge,
+  PageHeader,
+} from "../../components/ui/index";
+import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function CalendarPage() {
   const { activeHousehold } = useApp();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
@@ -17,10 +24,29 @@ export function CalendarPage() {
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
-    const res = await apiRequest<InventoryItemDTO[]>(
-      `/api/households/${activeHousehold.id}/inventory?pageSize=100`
-    );
-    setItems(res.data);
+    setError(null);
+    try {
+      const collected: InventoryItemDTO[] = [];
+      let currentPage = 1;
+      let totalPages = 1;
+
+      do {
+        const res = await apiRequest<InventoryItemDTO[], PaginationMeta>(
+          `/api/households/${activeHousehold.id}/inventory?page=${currentPage}&pageSize=100`
+        );
+        collected.push(...res.data);
+        totalPages = res.meta?.totalPages ?? 1;
+        currentPage += 1;
+      } while (currentPage <= totalPages && currentPage <= 20);
+
+      setItems(collected);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load expiration calendar."
+      );
+    }
   }, [activeHousehold]);
 
   useEffect(() => {
@@ -38,7 +64,7 @@ export function CalendarPage() {
     return map;
   }, [items]);
 
-  const year = cursor.getFullYear();
+  const year = cursor.getMonth() >= 0 ? cursor.getFullYear() : 2026;
   const month = cursor.getMonth();
   const firstWeekday = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -90,6 +116,8 @@ export function CalendarPage() {
           </div>
         }
       />
+
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="p-4 lg:col-span-2">

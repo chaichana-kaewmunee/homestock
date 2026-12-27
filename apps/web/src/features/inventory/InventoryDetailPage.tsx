@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, MinusCircle, RotateCcw, ShoppingCart } from "lucide-react";
 import type {
   InventoryItemDTO,
   InventoryMovementDTO,
@@ -42,6 +42,9 @@ export function InventoryDetailPage() {
   const [adjustOpen, setAdjustOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [consuming, setConsuming] = useState(false);
+  const [addingToList, setAddingToList] = useState(false);
   const [savingAdjust, setSavingAdjust] = useState(false);
   const [movementType, setMovementType] = useState("consumption");
   const [changeValue, setChangeValue] = useState("1");
@@ -109,6 +112,78 @@ export function InventoryDetailPage() {
     }
   };
 
+  const handleQuickConsume = async () => {
+    if (!activeHousehold || !itemId) return;
+    setConsuming(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/inventory/${itemId}/consume`,
+        {
+          method: "POST",
+          body: JSON.stringify({ quantity: 1, reason: "Quick consume" }),
+        }
+      );
+      setFeedback("Consumed 1 unit.");
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to consume item."
+      );
+    } finally {
+      setConsuming(false);
+    }
+  };
+
+  const handleAddToShoppingList = async () => {
+    if (!activeHousehold || !item) return;
+    setAddingToList(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
+        method: "POST",
+        body: JSON.stringify({
+          name: item.name,
+          quantity: Math.max(1, item.lowStockThreshold || 1),
+          unit: item.unit,
+          inventoryItemId: item.id,
+        }),
+      });
+      setFeedback(`Added "${item.name}" to your shopping list.`);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to add to shopping list."
+      );
+    } finally {
+      setAddingToList(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!activeHousehold || !itemId) return;
+    setRestoring(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/inventory/${itemId}/restore`,
+        { method: "POST" }
+      );
+      setFeedback("Item restored to active inventory.");
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to restore item."
+      );
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   const handleArchive = async () => {
     if (!activeHousehold || !itemId) return;
     setArchiving(true);
@@ -145,6 +220,8 @@ export function InventoryDetailPage() {
     );
   }
 
+  const isArchived = Boolean(item.archivedAt);
+
   return (
     <div className="space-y-6">
       <Link
@@ -159,18 +236,47 @@ export function InventoryDetailPage() {
         title={item.name}
         subtitle={`${item.location} — ${item.categoryName ?? "Uncategorized"}`}
         actions={
-          <>
-            <Button onClick={() => setAdjustOpen(true)}>Adjust quantity</Button>
-            <Link to={`/inventory/${item.id}/edit`}>
-              <Button variant="secondary">Edit item</Button>
-            </Link>
-            <Button variant="danger" onClick={() => setArchiveOpen(true)}>
-              Archive
+          isArchived ? (
+            <Button onClick={() => void handleRestore()} disabled={restoring}>
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              {restoring ? "Restoring..." : "Restore item"}
             </Button>
-          </>
+          ) : (
+            <>
+              <Button
+                variant="secondary"
+                disabled={consuming || item.quantity < 1}
+                onClick={() => void handleQuickConsume()}
+              >
+                <MinusCircle className="h-4 w-4" aria-hidden="true" />
+                {consuming ? "Updating..." : "Consume 1"}
+              </Button>
+              <Button onClick={() => setAdjustOpen(true)}>Adjust quantity</Button>
+              <Button
+                variant="secondary"
+                disabled={addingToList}
+                onClick={() => void handleAddToShoppingList()}
+              >
+                <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+                {addingToList ? "Adding..." : "To shopping list"}
+              </Button>
+              <Link to={`/inventory/${item.id}/edit`}>
+                <Button variant="secondary">Edit item</Button>
+              </Link>
+              <Button variant="danger" onClick={() => setArchiveOpen(true)}>
+                Archive
+              </Button>
+            </>
+          )
         }
       />
 
+      {isArchived && (
+        <Alert
+          variant="info"
+          message="This item is archived and hidden from your active inventory list. Restore it to resume tracking."
+        />
+      )}
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
       {feedback && (
         <Alert

@@ -1,24 +1,51 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Trash2 } from "lucide-react";
-import type { ShoppingItemDTO } from "@homestock/shared";
-import { Button, Card, EmptyState, Input, PageHeader } from "../../components/ui/index";
-import { apiRequest } from "../../lib/api";
+import { Check, Pencil, Trash2 } from "lucide-react";
+import type { ShoppingItemDTO, ShoppingItemStatus } from "@homestock/shared";
+import {
+  Alert,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  PageHeader,
+} from "../../components/ui/index";
+import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+
+type FilterStatus = "all" | ShoppingItemStatus;
 
 export function ShoppingListPage() {
   const { activeHousehold, lastWsEvent } = useApp();
   const [items, setItems] = useState<ShoppingItemDTO[]>([]);
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [unit, setUnit] = useState("pcs");
+  const [editing, setEditing] = useState<ShoppingItemDTO | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editQuantity, setEditQuantity] = useState("1");
+  const [editUnit, setEditUnit] = useState("pcs");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
-    const res = await apiRequest<ShoppingItemDTO[]>(
-      `/api/households/${activeHousehold.id}/shopping-list`
-    );
-    setItems(res.data);
-  }, [activeHousehold]);
+    setError(null);
+    const qs = statusFilter === "all" ? "" : `?status=${statusFilter}`;
+    try {
+      const res = await apiRequest<ShoppingItemDTO[]>(
+        `/api/households/${activeHousehold.id}/shopping-list${qs}`
+      );
+      setItems(res.data);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load shopping list."
+      );
+    }
+  }, [activeHousehold, statusFilter]);
 
   useEffect(() => {
     void load();
@@ -37,40 +64,104 @@ export function ShoppingListPage() {
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeHousehold) return;
-    await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
-      method: "POST",
-      body: JSON.stringify({
-        name,
-        quantity: Number(quantity),
-        unit,
-      }),
-    });
-    setName("");
-    setQuantity("1");
-    await load();
+    setError(null);
+    try {
+      await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          quantity: Number(quantity),
+          unit,
+        }),
+      });
+      setName("");
+      setQuantity("1");
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to add shopping item."
+      );
+    }
+  };
+
+  const openEdit = (item: ShoppingItemDTO) => {
+    setEditing(item);
+    setEditName(item.name);
+    setEditQuantity(String(item.quantity));
+    setEditUnit(item.unit);
+  };
+
+  const handleEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeHousehold || !editing) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/shopping-list/${editing.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editName,
+            quantity: Number(editQuantity),
+            unit: editUnit,
+          }),
+        }
+      );
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to update shopping item."
+      );
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const toggleStatus = async (item: ShoppingItemDTO) => {
     if (!activeHousehold) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/shopping-list/${item.id}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({
-          status: item.status === "pending" ? "purchased" : "pending",
-        }),
-      }
-    );
-    await load();
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/shopping-list/${item.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            status: item.status === "pending" ? "purchased" : "pending",
+          }),
+        }
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to update status."
+      );
+    }
   };
 
   const remove = async (id: string) => {
     if (!activeHousehold) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/shopping-list/${id}`,
-      { method: "DELETE" }
-    );
-    await load();
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/shopping-list/${id}`,
+        { method: "DELETE" }
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to remove item."
+      );
+    }
   };
 
   return (
@@ -79,9 +170,13 @@ export function ShoppingListPage() {
         title="Shopping List"
         subtitle="Keep track of items to buy for your household."
       />
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
       <Card className="p-5">
-        <form onSubmit={handleAdd} className="grid gap-3 sm:grid-cols-12 sm:items-end">
+        <form
+          onSubmit={handleAdd}
+          className="grid gap-3 sm:grid-cols-12 sm:items-end"
+        >
           <div className="sm:col-span-6">
             <Input
               label="Item"
@@ -118,19 +213,48 @@ export function ShoppingListPage() {
         </form>
       </Card>
 
+      <div className="flex items-center gap-2" role="tablist" aria-label="Filter shopping items">
+        {(
+          [
+            ["all", "All"],
+            ["pending", "Pending"],
+            ["purchased", "Purchased"],
+          ] as const
+        ).map(([val, label]) => (
+          <Button
+            key={val}
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === val}
+            variant={statusFilter === val ? "primary" : "secondary"}
+            size="sm"
+            onClick={() => setStatusFilter(val)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+
       {items.length === 0 ? (
         <EmptyState
           title="Shopping list is empty"
-          description="Add groceries or supplies you need to restock."
+          description={
+            statusFilter === "all"
+              ? "Add groceries or supplies you need to restock."
+              : `No ${statusFilter} items found.`
+          }
         />
       ) : (
         <Card className="divide-y divide-stone-100">
           {items.map((item) => (
-            <div key={item.id} className="flex items-center justify-between px-5 py-3.5">
+            <div
+              key={item.id}
+              className="flex items-center justify-between px-5 py-3.5"
+            >
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => toggleStatus(item)}
+                  onClick={() => void toggleStatus(item)}
                   aria-label={`Mark ${item.name} as ${
                     item.status === "pending" ? "purchased" : "pending"
                   }`}
@@ -152,23 +276,77 @@ export function ShoppingListPage() {
                   >
                     {item.name}
                   </span>
-                  <span className="ml-2 text-xs text-stone-500">
+                  <span className="ml-2 text-xs text-stone-500 tabular-nums">
                     {item.quantity} {item.unit}
                   </span>
                 </div>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`Delete ${item.name}`}
-                onClick={() => remove(item.id)}
-              >
-                <Trash2 className="h-4 w-4 text-rose-600" />
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Edit ${item.name}`}
+                  onClick={() => openEdit(item)}
+                >
+                  <Pencil className="h-4 w-4 text-stone-600" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Delete ${item.name}`}
+                  onClick={() => void remove(item.id)}
+                >
+                  <Trash2 className="h-4 w-4 text-rose-600" />
+                </Button>
+              </div>
             </div>
           ))}
         </Card>
       )}
+
+      <Modal
+        open={Boolean(editing)}
+        title="Edit shopping item"
+        onClose={() => setEditing(null)}
+      >
+        <form onSubmit={handleEdit} className="space-y-4">
+          <Input
+            label="Item"
+            required
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              label="Quantity"
+              type="number"
+              step="0.001"
+              min="0.001"
+              required
+              value={editQuantity}
+              onChange={(e) => setEditQuantity(e.target.value)}
+            />
+            <Input
+              label="Unit"
+              required
+              value={editUnit}
+              onChange={(e) => setEditUnit(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setEditing(null)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={savingEdit}>
+              {savingEdit ? "Saving..." : "Save changes"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

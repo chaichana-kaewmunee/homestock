@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, RotateCcw, Search, X } from "lucide-react";
 import type {
   CategoryDTO,
   InventoryItemDTO,
@@ -25,19 +25,24 @@ export function InventoryListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
+  const [locations, setLocations] = useState<string[]>([]);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [locationFilter, setLocationFilter] = useState("");
   const [expiryStatus, setExpiryStatus] = useState(
     searchParams.get("expiryStatus") ?? ""
   );
   const [lowStockOnly, setLowStockOnly] = useState(
     searchParams.get("lowStockOnly") === "true"
   );
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [sortBy, setSortBy] = useState("expiryDate");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Debounce search input to prevent spamming API requests
@@ -57,25 +62,31 @@ export function InventoryListPage() {
       page: String(page),
       pageSize: "20",
       sortBy,
-      sortDir: "asc",
+      sortDir,
     });
     if (search) params.set("search", search);
     if (categoryId) params.set("categoryId", categoryId);
+    if (locationFilter) params.set("location", locationFilter);
     if (expiryStatus) params.set("expiryStatus", expiryStatus);
     if (lowStockOnly) params.set("lowStockOnly", "true");
+    if (includeArchived) params.set("includeArchived", "true");
 
     try {
-      const [invRes, catRes] = await Promise.all([
+      const [invRes, catRes, locRes] = await Promise.all([
         apiRequest<InventoryItemDTO[], PaginationMeta>(
           `/api/households/${activeHousehold.id}/inventory?${params.toString()}`
         ),
         apiRequest<CategoryDTO[]>(
           `/api/households/${activeHousehold.id}/categories`
         ),
+        apiRequest<string[]>(
+          `/api/households/${activeHousehold.id}/inventory/locations`
+        ),
       ]);
       setItems(invRes.data);
       setMeta(invRes.meta);
       setCategories(catRes.data);
+      setLocations(locRes.data);
     } catch (err) {
       setError(
         err instanceof ApiClientError ? err.message : "Unable to load inventory."
@@ -83,7 +94,18 @@ export function InventoryListPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeHousehold, page, search, categoryId, expiryStatus, lowStockOnly, sortBy]);
+  }, [
+    activeHousehold,
+    page,
+    search,
+    categoryId,
+    locationFilter,
+    expiryStatus,
+    lowStockOnly,
+    includeArchived,
+    sortBy,
+    sortDir,
+  ]);
 
   useEffect(() => {
     void load();
@@ -95,14 +117,41 @@ export function InventoryListPage() {
     }
   }, [lastWsEvent, activeHousehold?.id, load]);
 
-  const hasFilters = Boolean(search || categoryId || expiryStatus || lowStockOnly);
+  const handleRestore = async (item: InventoryItemDTO) => {
+    if (!activeHousehold) return;
+    setError(null);
+    setFeedback(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/inventory/${item.id}/restore`,
+        { method: "POST" }
+      );
+      setFeedback(`Restored "${item.name}".`);
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to restore item."
+      );
+    }
+  };
+
+  const hasFilters = Boolean(
+    search ||
+      categoryId ||
+      locationFilter ||
+      expiryStatus ||
+      lowStockOnly ||
+      includeArchived
+  );
 
   const clearFilters = () => {
     setSearchInput("");
     setSearch("");
     setCategoryId("");
+    setLocationFilter("");
     setExpiryStatus("");
     setLowStockOnly(false);
+    setIncludeArchived(false);
     setPage(1);
     setSearchParams({});
   };
@@ -123,7 +172,7 @@ export function InventoryListPage() {
       />
 
       <Card className="p-4 space-y-3">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-stone-400"
@@ -153,6 +202,21 @@ export function InventoryListPage() {
             ))}
           </Select>
           <Select
+            aria-label="Filter by location"
+            value={locationFilter}
+            onChange={(e) => {
+              setPage(1);
+              setLocationFilter(e.target.value);
+            }}
+          >
+            <option value="">All locations</option>
+            {locations.map((loc) => (
+              <option key={loc} value={loc}>
+                {loc}
+              </option>
+            ))}
+          </Select>
+          <Select
             aria-label="Filter by expiry status"
             value={expiryStatus}
             onChange={(e) => {
@@ -166,31 +230,60 @@ export function InventoryListPage() {
             <option value="normal">Fresh</option>
             <option value="no_expiry">No expiry</option>
           </Select>
-          <Select
-            aria-label="Sort items"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-          >
-            <option value="expiryDate">Sort by expiry date</option>
-            <option value="name">Sort by name</option>
-            <option value="quantity">Sort by quantity</option>
-            <option value="updatedAt">Recently updated</option>
-          </Select>
+          <div className="flex gap-2">
+            <Select
+              aria-label="Sort items"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="expiryDate">Sort by expiry date</option>
+              <option value="name">Sort by name</option>
+              <option value="quantity">Sort by quantity</option>
+              <option value="updatedAt">Recently updated</option>
+            </Select>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-label={`Sort ${sortDir === "asc" ? "descending" : "ascending"}`}
+              onClick={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+            >
+              {sortDir === "asc" ? (
+                <ArrowUp className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={lowStockOnly}
-              onChange={(e) => {
-                setPage(1);
-                setLowStockOnly(e.target.checked);
-              }}
-              className="h-4 w-4 rounded border-stone-300 text-brand-600"
-            />
-            <span>Low stock only</span>
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-5">
+            <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lowStockOnly}
+                onChange={(e) => {
+                  setPage(1);
+                  setLowStockOnly(e.target.checked);
+                }}
+                className="h-4 w-4 rounded border-stone-300 text-brand-600"
+              />
+              <span>Low stock only</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => {
+                  setPage(1);
+                  setIncludeArchived(e.target.checked);
+                }}
+                className="h-4 w-4 rounded border-stone-300 text-brand-600"
+              />
+              <span>Show archived</span>
+            </label>
+          </div>
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -201,6 +294,13 @@ export function InventoryListPage() {
       </Card>
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {feedback && (
+        <Alert
+          variant="success"
+          message={feedback}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {loading ? (
         <Card className="p-6 space-y-3">
@@ -234,21 +334,22 @@ export function InventoryListPage() {
           {/* Mobile card list (avoids horizontal scrolling on 375px viewports) */}
           <div className="divide-y divide-stone-100 md:hidden">
             {items.map((item) => (
-              <Link
-                key={item.id}
-                to={`/inventory/${item.id}`}
-                className="block p-4 hover:bg-stone-50"
-              >
+              <div key={item.id} className="p-4 hover:bg-stone-50">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <Link to={`/inventory/${item.id}`} className="min-w-0 flex-1">
                     <div className="font-medium text-stone-900 truncate">
                       {item.name}
+                      {item.archivedAt && (
+                        <span className="ml-2 rounded bg-stone-200 px-1.5 py-0.5 text-[11px] font-medium text-stone-700">
+                          Archived
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-stone-500">
                       {item.location}
                       {item.categoryName ? ` — ${item.categoryName}` : ""}
                     </div>
-                  </div>
+                  </Link>
                   <ExpiryBadge
                     status={item.expiryStatus}
                     daysUntilExpiry={item.daysUntilExpiry}
@@ -265,11 +366,22 @@ export function InventoryListPage() {
                     {item.quantity} {item.unit}
                     {item.isLowStock ? " (Low)" : ""}
                   </span>
-                  <span className="text-xs text-stone-500">
-                    {item.expiryDate ?? "No expiry date"}
-                  </span>
+                  {item.archivedAt ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleRestore(item)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Restore
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-stone-500">
+                      {item.expiryDate ?? "No expiry date"}
+                    </span>
+                  )}
                 </div>
-              </Link>
+              </div>
             ))}
           </div>
 
@@ -289,7 +401,12 @@ export function InventoryListPage() {
               </thead>
               <tbody className="divide-y divide-stone-100">
                 {items.map((item) => (
-                  <tr key={item.id} className="hover:bg-stone-50">
+                  <tr
+                    key={item.id}
+                    className={`hover:bg-stone-50 ${
+                      item.archivedAt ? "opacity-75" : ""
+                    }`}
+                  >
                     <td className="px-4 py-3 font-medium text-stone-900">
                       <Link
                         to={`/inventory/${item.id}`}
@@ -297,6 +414,11 @@ export function InventoryListPage() {
                       >
                         {item.name}
                       </Link>
+                      {item.archivedAt && (
+                        <span className="ml-2 rounded bg-stone-200 px-1.5 py-0.5 text-[11px] font-medium text-stone-700">
+                          Archived
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-stone-600">
                       {item.categoryName ?? "—"}
@@ -328,11 +450,23 @@ export function InventoryListPage() {
                       {item.expiryDate ?? "—"}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <Link to={`/inventory/${item.id}`}>
-                        <Button variant="ghost" size="sm">
-                          View
-                        </Button>
-                      </Link>
+                      <div className="inline-flex items-center gap-1">
+                        {item.archivedAt && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleRestore(item)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Restore
+                          </Button>
+                        )}
+                        <Link to={`/inventory/${item.id}`}>
+                          <Button variant="ghost" size="sm">
+                            View
+                          </Button>
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -2,29 +2,49 @@ import { useCallback, useEffect, useState } from "react";
 import type {
   NotificationDTO,
   NotificationPreferencesDTO,
+  PaginationMeta,
 } from "@homestock/shared";
-import { Button, Card, EmptyState, PageHeader } from "../../components/ui/index";
-import { apiRequest } from "../../lib/api";
+import {
+  Alert,
+  Button,
+  Card,
+  EmptyState,
+  PageHeader,
+} from "../../components/ui/index";
+import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function NotificationsPage() {
   const { activeHousehold, lastWsEvent } = useApp();
   const [items, setItems] = useState<NotificationDTO[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+  const [page, setPage] = useState(1);
   const [prefs, setPrefs] = useState<NotificationPreferencesDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
-    const [notifRes, prefRes] = await Promise.all([
-      apiRequest<NotificationDTO[]>(
-        `/api/households/${activeHousehold.id}/notifications?pageSize=50`
-      ),
-      apiRequest<NotificationPreferencesDTO>(
-        `/api/households/${activeHousehold.id}/notification-preferences`
-      ),
-    ]);
-    setItems(notifRes.data);
-    setPrefs(prefRes.data);
-  }, [activeHousehold]);
+    setError(null);
+    try {
+      const [notifRes, prefRes] = await Promise.all([
+        apiRequest<NotificationDTO[], PaginationMeta>(
+          `/api/households/${activeHousehold.id}/notifications?page=${page}&pageSize=20`
+        ),
+        apiRequest<NotificationPreferencesDTO>(
+          `/api/households/${activeHousehold.id}/notification-preferences`
+        ),
+      ]);
+      setItems(notifRes.data);
+      setMeta(notifRes.meta);
+      setPrefs(prefRes.data);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load notifications."
+      );
+    }
+  }, [activeHousehold, page]);
 
   useEffect(() => {
     void load();
@@ -42,34 +62,61 @@ export function NotificationsPage() {
 
   const markRead = async (id: string) => {
     if (!activeHousehold) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/notifications/${id}/read`,
-      { method: "POST" }
-    );
-    await load();
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/notifications/${id}/read`,
+        { method: "POST" }
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to mark notification as read."
+      );
+    }
   };
 
   const markAllRead = async () => {
     if (!activeHousehold) return;
-    await apiRequest(
-      `/api/households/${activeHousehold.id}/notifications/read-all`,
-      { method: "POST" }
-    );
-    await load();
+    setError(null);
+    try {
+      await apiRequest(
+        `/api/households/${activeHousehold.id}/notifications/read-all`,
+        { method: "POST" }
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to mark notifications as read."
+      );
+    }
   };
 
   const togglePref = async (
     key: "expiringSoonEnabled" | "expiredEnabled" | "lowStockEnabled"
   ) => {
     if (!activeHousehold || !prefs) return;
-    const res = await apiRequest<NotificationPreferencesDTO>(
-      `/api/households/${activeHousehold.id}/notification-preferences`,
-      {
-        method: "PATCH",
-        body: JSON.stringify({ [key]: !prefs[key] }),
-      }
-    );
-    setPrefs(res.data);
+    setError(null);
+    try {
+      const res = await apiRequest<NotificationPreferencesDTO>(
+        `/api/households/${activeHousehold.id}/notification-preferences`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ [key]: !prefs[key] }),
+        }
+      );
+      setPrefs(res.data);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to update alert preferences."
+      );
+    }
   };
 
   return (
@@ -78,11 +125,13 @@ export function NotificationsPage() {
         title="Notifications"
         subtitle="Stay informed about expiring items and low stock."
         actions={
-          <Button variant="secondary" size="sm" onClick={markAllRead}>
+          <Button variant="secondary" size="sm" onClick={() => void markAllRead()}>
             Mark all read
           </Button>
         }
       />
+
+      {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
       {prefs && (
         <Card className="p-5">
@@ -97,11 +146,14 @@ export function NotificationsPage() {
                 ["lowStockEnabled", "Low stock"],
               ] as const
             ).map(([key, label]) => (
-              <label key={key} className="inline-flex items-center gap-2 cursor-pointer">
+              <label
+                key={key}
+                className="inline-flex items-center gap-2 cursor-pointer"
+              >
                 <input
                   type="checkbox"
                   checked={prefs[key]}
-                  onChange={() => togglePref(key)}
+                  onChange={() => void togglePref(key)}
                   className="h-4 w-4 rounded border-stone-300 text-emerald-700"
                 />
                 <span>{label}</span>
@@ -117,37 +169,69 @@ export function NotificationsPage() {
           description="You have no notifications for this household."
         />
       ) : (
-        <Card className="divide-y divide-stone-100">
-          {items.map((n) => (
-            <div
-              key={n.id}
-              className={`flex items-start justify-between gap-4 p-4 ${
-                n.isRead ? "bg-white" : "bg-emerald-50/40"
-              }`}
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-stone-900">{n.title}</span>
-                  {!n.isRead && (
-                    <span
-                      className="h-2 w-2 rounded-full bg-emerald-600"
-                      role="img"
-                      aria-label="Unread"
-                    />
-                  )}
+        <Card className="overflow-hidden">
+          <div className="divide-y divide-stone-100">
+            {items.map((n) => (
+              <div
+                key={n.id}
+                className={`flex items-start justify-between gap-4 p-4 ${
+                  n.isRead ? "bg-white" : "bg-emerald-50/40"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-stone-900">{n.title}</span>
+                    {!n.isRead && (
+                      <span
+                        className="h-2 w-2 rounded-full bg-emerald-600"
+                        role="img"
+                        aria-label="Unread"
+                      />
+                    )}
+                  </div>
+                  <p className="text-sm text-stone-600 mt-0.5">{n.message}</p>
+                  <p className="text-xs text-stone-400 mt-1">
+                    {new Date(n.createdAt).toLocaleString()}
+                  </p>
                 </div>
-                <p className="text-sm text-stone-600 mt-0.5">{n.message}</p>
-                <p className="text-xs text-stone-400 mt-1">
-                  {new Date(n.createdAt).toLocaleString()}
-                </p>
+                {!n.isRead && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void markRead(n.id)}
+                  >
+                    Mark read
+                  </Button>
+                )}
               </div>
-              {!n.isRead && (
-                <Button size="sm" variant="ghost" onClick={() => markRead(n.id)}>
-                  Mark read
+            ))}
+          </div>
+
+          {meta && meta.totalPages > 1 && (
+            <div className="flex items-center justify-between border-t border-stone-200 px-4 py-3 text-sm">
+              <span className="text-stone-600 tabular-nums">
+                Page {meta.page} of {meta.totalPages} ({meta.total} alerts)
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  Previous
                 </Button>
-              )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page >= meta.totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
             </div>
-          ))}
+          )}
         </Card>
       )}
     </div>
