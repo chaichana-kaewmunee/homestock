@@ -1,0 +1,25 @@
+{
+  "name": "homestock",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "bun --filter @homestock/api dev",
+    "dev:web": "bun --filter @homestock/web dev",
+    "build": "bun --filter @homestock/shared build && bun --filter @homestock/api build && bun --filter @homestock/web build",
+    "typecheck": "bun --filter @homestock/shared typecheck && bun --filter @homestock/api typecheck && bun --filter @homestock/web typecheck",
+    "test": "bun --filter @homestock/api test",
+    "test:unit": "bun --filter @homestock/api test:unit",
+    "test:integration": "bun --filter @homestock/api test:integration",
+    "test:security": "bun --filter @homestock/api test:security",
+    "db:generate": "bun --filter @homestock/api db:generate",
+    "db:migrate": "bun --filter @homestock/api db:migrate",
+    "db:seed": "bun --filter @homestock/api db:seed"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}

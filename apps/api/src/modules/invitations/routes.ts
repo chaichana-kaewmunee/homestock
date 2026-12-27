@@ -1,0 +1,80 @@
+import { Elysia } from "elysia";
+import {
+  acceptInvitationSchema,
+  createInvitationSchema,
+  uuidSchema,
+} from "@homestock/shared";
+import { AppError } from "../../lib/errors";
+import { ok } from "../../lib/response";
+import { getRequestMeta, requireAuth } from "../../middleware/auth";
+import { invitationService } from "./service";
+
+export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
+  .get("/api/households/:householdId/invitations", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const parsedId = uuidSchema.safeParse(params.householdId);
+    if (!parsedId.success) {
+      throw AppError.validation("Invalid householdId");
+    }
+    const items = await invitationService.list(parsedId.data, auth.user.id);
+    return ok(items);
+  })
+  .post(
+    "/api/households/:householdId/invitations",
+    async ({ params, body, request, set }) => {
+      const auth = await requireAuth(request);
+      const parsedId = uuidSchema.safeParse(params.householdId);
+      if (!parsedId.success) {
+        throw AppError.validation("Invalid householdId");
+      }
+      const parsed = createInvitationSchema.safeParse(body);
+      if (!parsed.success) {
+        throw AppError.validation(
+          "Invalid invitation payload",
+          parsed.error.issues.map((i) => ({
+            field: i.path.join("."),
+            message: i.message,
+          }))
+        );
+      }
+      const result = await invitationService.create(
+        parsedId.data,
+        auth.user.id,
+        parsed.data,
+        getRequestMeta(request)
+      );
+      set.status = 201;
+      return ok(result);
+    }
+  )
+  .delete(
+    "/api/households/:householdId/invitations/:invitationId",
+    async ({ params, request }) => {
+      const auth = await requireAuth(request);
+      const parsedHouseholdId = uuidSchema.safeParse(params.householdId);
+      const parsedInviteId = uuidSchema.safeParse(params.invitationId);
+      if (!parsedHouseholdId.success || !parsedInviteId.success) {
+        throw AppError.validation("Invalid identifier");
+      }
+      const revoked = await invitationService.revoke(
+        parsedHouseholdId.data,
+        parsedInviteId.data,
+        auth.user.id,
+        getRequestMeta(request)
+      );
+      return ok(revoked);
+    }
+  )
+  .post("/api/invitations/accept", async ({ body, request }) => {
+    const auth = await requireAuth(request);
+    const parsed = acceptInvitationSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation("Invalid invitation token");
+    }
+    const result = await invitationService.accept(
+      parsed.data.token,
+      { id: auth.user.id, email: auth.user.email },
+      getRequestMeta(request)
+    );
+    return ok(result);
+  });

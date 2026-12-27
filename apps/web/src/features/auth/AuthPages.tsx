@@ -1,0 +1,298 @@
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Home } from "lucide-react";
+import type { UserDTO } from "@homestock/shared";
+import { Alert, Button, Card, Input, PageHeader } from "../../components/ui/index";
+import { apiRequest, ApiClientError } from "../../lib/api";
+import { useApp } from "../../lib/context";
+
+export function LoginPage() {
+  const { setUser, refreshHouseholds } = useApp();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ user: UserDTO }>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      setUser(res.data.user);
+      const list = await refreshHouseholds();
+      navigate(list.length > 0 ? "/" : "/households");
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to sign in"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm">
+            <Home className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl font-semibold text-stone-900">
+            Sign in to HomeStock
+          </h1>
+          <p className="mt-1 text-sm text-stone-500">
+            Track household inventory, expiration dates, and shopping lists.
+          </p>
+        </div>
+
+        <Card className="p-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <Alert message={error} />}
+            <Input
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <Input
+              label="Password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <Button type="submit" className="w-full" disabled={loading}>
+              {loading ? "Signing in..." : "Sign in"}
+            </Button>
+          </form>
+        </Card>
+
+        <p className="text-center text-sm text-stone-600">
+          Don&apos;t have an account?{" "}
+          <Link
+            to="/register"
+            className="font-medium text-emerald-700 hover:underline"
+          >
+            Create one
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function RegisterPage() {
+  const { setUser, refreshHouseholds } = useApp();
+  const navigate = useNavigate();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ user: UserDTO }>("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({ name, email, password }),
+      });
+      setUser(res.data.user);
+      await refreshHouseholds();
+      navigate("/households");
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to register"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-stone-50 px-4">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-sm">
+            <Home className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl font-semibold text-stone-900">
+            Create your account
+          </h1>
+          <p className="mt-1 text-sm text-stone-500">
+            Start managing your household pantry in minutes.
+          </p>
+        </div>
+
+        <Card className="p-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <Alert message={error} />}
+            <Input
+              label="Full name"
+              name="name"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Input
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <Input
+              label="Password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <p className="text-xs text-stone-500">
+              Minimum 8 characters with at least one letter and one number.
+            </p>
+            <Button type="submit" className="w-full" disabled={loading}>
+              {loading ? "Creating account..." : "Create account"}
+            </Button>
+          </form>
+        </Card>
+
+        <p className="text-center text-sm text-stone-600">
+          Already have an account?{" "}
+          <Link
+            to="/login"
+            className="font-medium text-emerald-700 hover:underline"
+          >
+            Sign in
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function ProfilePage() {
+  const { user, setUser, logout } = useApp();
+  const navigate = useNavigate();
+  const [name, setName] = useState(user?.name ?? "");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [message, setMessage] = useState<{ variant: "success" | "error"; text: string } | null>(null);
+
+  const handleSaveName = async (e: FormEvent) => {
+    e.preventDefault();
+    setMessage(null);
+    try {
+      const res = await apiRequest<{ user: UserDTO }>("/api/users/me", {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      });
+      setUser(res.data.user);
+      setMessage({ variant: "success", text: "Profile updated." });
+    } catch (err) {
+      setMessage({
+        variant: "error",
+        text: err instanceof ApiClientError ? err.message : "Update failed",
+      });
+    }
+  };
+
+  const handlePasswordChange = async (e: FormEvent) => {
+    e.preventDefault();
+    setMessage(null);
+    try {
+      await apiRequest("/api/users/me/password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setMessage({
+        variant: "success",
+        text: "Password changed. Other sessions have been revoked.",
+      });
+    } catch (err) {
+      setMessage({
+        variant: "error",
+        text: err instanceof ApiClientError ? err.message : "Update failed",
+      });
+    }
+  };
+
+  const handleLogoutAll = async () => {
+    await apiRequest("/api/auth/logout-all", { method: "POST" });
+    await logout();
+    navigate("/login");
+  };
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <PageHeader title="User Profile" subtitle={user?.email} />
+      {message && <Alert variant={message.variant} message={message.text} />}
+
+      <Card className="p-6">
+        <h2 className="text-base font-semibold mb-4">Profile Details</h2>
+        <form onSubmit={handleSaveName} className="space-y-4">
+          <Input
+            label="Display name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+          <Button type="submit">Save changes</Button>
+        </form>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="text-base font-semibold mb-4">Change Password</h2>
+        <form onSubmit={handlePasswordChange} className="space-y-4">
+          <Input
+            label="Current password"
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            required
+          />
+          <Input
+            label="New password"
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            minLength={8}
+            required
+          />
+          <Button type="submit">Update password</Button>
+        </form>
+      </Card>
+
+      <Card className="p-6 flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold">Active Sessions</h2>
+          <p className="text-sm text-stone-500">
+            Sign out of every browser and device immediately.
+          </p>
+        </div>
+        <Button variant="danger" onClick={handleLogoutAll}>
+          Logout all devices
+        </Button>
+      </Card>
+    </div>
+  );
+}

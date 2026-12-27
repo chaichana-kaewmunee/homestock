@@ -1,0 +1,84 @@
+import type { ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AppLayout } from "./components/layout/AppLayout";
+import { LoginPage, ProfilePage, RegisterPage } from "./features/auth/AuthPages";
+import { CalendarPage } from "./features/calendar/CalendarPage";
+import { CategoriesPage } from "./features/categories/CategoriesPage";
+import { DashboardPage } from "./features/dashboard/DashboardPage";
+import {
+  HouseholdSettingsPage,
+  MembersPage,
+} from "./features/households/HouseholdManagementPages";
+import { HouseholdOnboardingPage } from "./features/households/HouseholdOnboardingPage";
+import { MovementsPage } from "./features/inventory-movements/MovementsPage";
+import { InventoryDetailPage } from "./features/inventory/InventoryDetailPage";
+import { InventoryFormPage } from "./features/inventory/InventoryFormPage";
+import { InventoryListPage } from "./features/inventory/InventoryListPage";
+import { NotificationsPage } from "./features/notifications/NotificationsPage";
+import { ShoppingListPage } from "./features/shopping-list/ShoppingListPage";
+import { AppProvider, useApp } from "./lib/context";
+
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { user, authLoading } = useApp();
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-stone-500">
+        Loading HomeStock...
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+      <Route
+        path="/households"
+        element={
+          <ProtectedRoute>
+            <HouseholdOnboardingPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          <ProtectedRoute>
+            <AppLayout>
+              <Routes>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/inventory" element={<InventoryListPage />} />
+                <Route path="/inventory/new" element={<InventoryFormPage />} />
+                <Route path="/inventory/:itemId" element={<InventoryDetailPage />} />
+                <Route path="/inventory/:itemId/edit" element={<InventoryFormPage />} />
+                <Route path="/calendar" element={<CalendarPage />} />
+                <Route path="/movements" element={<MovementsPage />} />
+                <Route path="/categories" element={<CategoriesPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
+                <Route path="/shopping-list" element={<ShoppingListPage />} />
+                <Route path="/members" element={<MembersPage />} />
+                <Route path="/settings" element={<HouseholdSettingsPage />} />
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </AppLayout>
+          </ProtectedRoute>
+        }
+      />
+    </Routes>
+  );
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <AppProvider>
+        <AppRoutes />
+      </AppProvider>
+    </BrowserRouter>
+  );
+}

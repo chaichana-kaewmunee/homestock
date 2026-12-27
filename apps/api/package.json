@@ -1,0 +1,33 @@
+{
+  "name": "@homestock/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:unit": "bun test test/unit",
+    "test:integration": "bun test test/integration",
+    "test:security": "bun test test/security",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun src/db/migrate.ts",
+    "db:seed": "bun src/db/seeds/seed.ts"
+  },
+  "dependencies": {
+    "@elysiajs/cors": "^1.3.0",
+    "@elysiajs/openapi": "^1.4.0",
+    "@homestock/shared": "workspace:*",
+    "drizzle-orm": "^0.45.0",
+    "elysia": "^1.4.0",
+    "postgres": "^3.4.5",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.15",
+    "drizzle-kit": "^0.31.0",
+    "typescript": "^5.8.0"
+  }
+}

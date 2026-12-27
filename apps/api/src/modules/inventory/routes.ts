@@ -1,0 +1,195 @@
+import { Elysia } from "elysia";
+import {
+  adjustInventoryQuantitySchema,
+  consumeInventoryQuantitySchema,
+  createInventoryItemSchema,
+  inventoryListQuerySchema,
+  updateInventoryItemSchema,
+  uuidSchema,
+} from "@homestock/shared";
+import { AppError } from "../../lib/errors";
+import { ok, okPaged } from "../../lib/response";
+import { getRequestMeta, requireAuth } from "../../middleware/auth";
+import { inventoryService } from "./service";
+
+function parseUuid(value: string, label: string): string {
+  const parsed = uuidSchema.safeParse(value);
+  if (!parsed.success) throw AppError.validation(`Invalid ${label}`);
+  return parsed.data;
+}
+
+export const inventoryRoutes = new Elysia({
+  prefix: "/api/households/:householdId/inventory",
+  tags: ["Inventory"],
+})
+  .get("/", async ({ params, query, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const parsedQuery = inventoryListQuerySchema.safeParse(query);
+    if (!parsedQuery.success) {
+      throw AppError.validation(
+        "Invalid query parameters",
+        parsedQuery.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+    const result = await inventoryService.list(
+      householdId,
+      auth.user.id,
+      parsedQuery.data
+    );
+    return okPaged(
+      result.items,
+      parsedQuery.data.page,
+      parsedQuery.data.pageSize,
+      result.total
+    );
+  })
+  .get("/locations", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const locations = await inventoryService.listLocations(
+      householdId,
+      auth.user.id
+    );
+    return ok(locations);
+  })
+  .post("/", async ({ params, body, request, set }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const parsed = createInventoryItemSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Invalid inventory item data",
+        parsed.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+    const item = await inventoryService.create(
+      householdId,
+      auth.user.id,
+      parsed.data,
+      getRequestMeta(request)
+    );
+    set.status = 201;
+    return ok(item);
+  })
+  .get("/:itemId", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    const item = await inventoryService.getById(
+      householdId,
+      itemId,
+      auth.user.id
+    );
+    return ok(item);
+  })
+  .patch("/:itemId", async ({ params, body, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    const parsed = updateInventoryItemSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Invalid inventory update",
+        parsed.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+    const item = await inventoryService.update(
+      householdId,
+      itemId,
+      auth.user.id,
+      parsed.data,
+      getRequestMeta(request)
+    );
+    return ok(item);
+  })
+  .post("/:itemId/adjust", async ({ params, body, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    const parsed = adjustInventoryQuantitySchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Invalid quantity adjustment",
+        parsed.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+    const item = await inventoryService.adjustQuantity(
+      householdId,
+      itemId,
+      auth.user.id,
+      {
+        movementType: parsed.data.movementType as Exclude<
+          typeof parsed.data.movementType,
+          "initial_stock"
+        >,
+        quantityChange: parsed.data.quantityChange,
+        reason: parsed.data.reason,
+      },
+      getRequestMeta(request)
+    );
+    return ok(item);
+  })
+  .post("/:itemId/consume", async ({ params, body, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    const parsed = consumeInventoryQuantitySchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Invalid consume payload",
+        parsed.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+    const item = await inventoryService.adjustQuantity(
+      householdId,
+      itemId,
+      auth.user.id,
+      {
+        movementType: "consumption",
+        quantityChange: -parsed.data.quantity,
+        reason: parsed.data.reason ?? "Consumed",
+      },
+      getRequestMeta(request)
+    );
+    return ok(item);
+  })
+  .delete("/:itemId", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    await inventoryService.archive(
+      householdId,
+      itemId,
+      auth.user.id,
+      getRequestMeta(request)
+    );
+    return ok({ archived: true });
+  })
+  .post("/:itemId/restore", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const itemId = parseUuid(params.itemId, "itemId");
+    const item = await inventoryService.restore(
+      householdId,
+      itemId,
+      auth.user.id,
+      getRequestMeta(request)
+    );
+    return ok(item);
+  });

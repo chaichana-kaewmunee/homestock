@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { cors } from "@elysiajs/cors";
+import { openapi } from "@elysiajs/openapi";
+import { Elysia } from "elysia";
+import { config } from "./config/env";
+import { checkDatabaseHealth } from "./db/client";
+import { AppError } from "./lib/errors";
+import { logger } from "./lib/logger";
+import { fail, ok } from "./lib/response";
+import { auditLogRoutes } from "./modules/audit-logs/routes";
+import { authRoutes } from "./modules/auth/routes";
+import { categoryRoutes } from "./modules/categories/routes";
+import { dashboardRoutes } from "./modules/dashboard/routes";
+import { householdRoutes } from "./modules/households/routes";
+import { inventoryMovementRoutes } from "./modules/inventory-movements/routes";
+import { inventoryRoutes } from "./modules/inventory/routes";
+import { invitationRoutes } from "./modules/invitations/routes";
+import { notificationPreferencesRoutes } from "./modules/notification-preferences/routes";
+import { notificationRoutes } from "./modules/notifications/routes";
+import { shoppingListRoutes } from "./modules/shopping-list/routes";
+import { userRoutes } from "./modules/users/routes";
+import { assertCsrfOrigin } from "./security/csrf";
+import { rateLimiter } from "./security/rate-limiter";
+import { websocketRoutes } from "./websocket/routes";
+import { getWorkerStats } from "./workers/notification-worker";
+
+export function createApp() {
+  return new Elysia()
+    .use(
+      cors({
+        origin: config.corsOrigins,
+        credentials: true,
+        allowedHeaders: ["Content-Type", "X-Requested-With"],
+        methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+      })
+    )
+    .use(
+      openapi({
+        path: "/openapi",
+        documentation: {
+          info: {
+            title: "HomeStock API",
+            version: "1.0.0",
+            description:
+              "Household inventory, expiration tracking, notifications, and shopping list REST API.",
+          },
+        },
+      })
+    )
+    .onRequest(({ request, set }) => {
+      const requestId = request.headers.get("x-request-id") ?? randomUUID();
+      set.headers["X-Request-Id"] = requestId;
+      set.headers["X-Content-Type-Options"] = "nosniff";
+      set.headers["X-Frame-Options"] = "DENY";
+      set.headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+      set.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+      if (config.isProduction) {
+        set.headers["Strict-Transport-Security"] =
+          "max-age=31536000; includeSubDomains";
+      }
+
+      // Skip CSRF origin check for health endpoints and WS upgrade
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/api/")) {
+        assertCsrfOrigin(request);
+
+        const ip =
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
+        const globalLimit = rateLimiter.check(
+          `global:${ip}`,
+          config.rateLimitMax,
+          config.rateLimitWindowSeconds
+        );
+        if (!globalLimit.allowed) {
+          throw AppError.rateLimited();
+        }
+      }
+    })
+    .onError(({ error, set, request }) => {
+      const requestId = request.headers.get("x-request-id") ?? "unknown";
+      if (error instanceof AppError) {
+        set.status = error.statusCode;
+        return fail(error.code, error.message, error.details);
+      }
+
+      logger.error("Unhandled API error", {
+        requestId,
+        path: new URL(request.url).pathname,
+        method: request.method,
+        error: error instanceof Error ? error.message : String(error),
+      });
+
+      set.status = 500;
+      return fail(
+        "INTERNAL_SERVER_ERROR",
+        config.isProduction
+          ? "An unexpected error occurred"
+          : error instanceof Error
+            ? error.message
+            : "Internal server error"
+      );
+    })
+    .get("/health", () => ok({ status: "ok", uptime: process.uptime() }))
+    .get("/ready", async ({ set }) => {
+      const dbOk = await checkDatabaseHealth();
+      if (!dbOk) {
+        set.status = 503;
+        return fail("INTERNAL_SERVER_ERROR", "Database is not ready");
+      }
+      const worker = await getWorkerStats().catch(() => null);
+      return ok({ status: "ready", database: "connected", worker });
+    })
+    .use(authRoutes)
+    .use(userRoutes)
+    .use(householdRoutes)
+    .use(invitationRoutes)
+    .use(categoryRoutes)
+    .use(inventoryRoutes)
+    .use(inventoryMovementRoutes)
+    .use(notificationRoutes)
+    .use(notificationPreferencesRoutes)
+    .use(shoppingListRoutes)
+    .use(dashboardRoutes)
+    .use(auditLogRoutes)
+    .use(websocketRoutes);
+}

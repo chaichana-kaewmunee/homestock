@@ -1,0 +1,141 @@
+import { and, eq } from "drizzle-orm";
+import type { HouseholdRole } from "@homestock/shared";
+import { db } from "../db/client";
+import { householdMembers } from "../db/schema/index";
+import { AppError } from "../lib/errors";
+
+export type PermissionAction =
+  | "household:view"
+  | "household:update"
+  | "household:delete"
+  | "members:view"
+  | "members:invite"
+  | "members:change_role"
+  | "members:remove"
+  | "categories:manage"
+  | "inventory:view"
+  | "inventory:create"
+  | "inventory:update"
+  | "inventory:delete"
+  | "inventory_history:view"
+  | "shopping:manage"
+  | "notifications:view"
+  | "notifications:preferences"
+  | "audit_logs:view";
+
+const ROLE_PERMISSIONS: Record<HouseholdRole, ReadonlySet<PermissionAction>> = {
+  owner: new Set<PermissionAction>([
+    "household:view",
+    "household:update",
+    "household:delete",
+    "members:view",
+    "members:invite",
+    "members:change_role",
+    "members:remove",
+    "categories:manage",
+    "inventory:view",
+    "inventory:create",
+    "inventory:update",
+    "inventory:delete",
+    "inventory_history:view",
+    "shopping:manage",
+    "notifications:view",
+    "notifications:preferences",
+    "audit_logs:view",
+  ]),
+  admin: new Set<PermissionAction>([
+    "household:view",
+    "household:update",
+    "members:view",
+    "members:invite",
+    "members:change_role",
+    "members:remove",
+    "categories:manage",
+    "inventory:view",
+    "inventory:create",
+    "inventory:update",
+    "inventory:delete",
+    "inventory_history:view",
+    "shopping:manage",
+    "notifications:view",
+    "notifications:preferences",
+    "audit_logs:view",
+  ]),
+  member: new Set<PermissionAction>([
+    "household:view",
+    "members:view",
+    "inventory:view",
+    "inventory:create",
+    "inventory:update",
+    "inventory:delete",
+    "inventory_history:view",
+    "shopping:manage",
+    "notifications:view",
+    "notifications:preferences",
+  ]),
+};
+
+export function hasPermission(role: HouseholdRole, action: PermissionAction): boolean {
+  return ROLE_PERMISSIONS[role].has(action);
+}
+
+export function assertCanManageTargetMember(
+  actorRole: HouseholdRole,
+  targetRole: HouseholdRole,
+  newRole?: HouseholdRole
+): void {
+  if (actorRole === "member") {
+    throw AppError.forbidden("Members cannot manage other household members");
+  }
+  if (actorRole === "admin") {
+    if (targetRole === "owner") {
+      throw AppError.forbidden("Admins cannot modify or remove an owner");
+    }
+    if (newRole === "owner") {
+      throw AppError.forbidden("Admins cannot promote a member to owner");
+    }
+  }
+}
+
+export interface MembershipContext {
+  householdId: string;
+  userId: string;
+  role: HouseholdRole;
+}
+
+export const authorizationService = {
+  async getMembership(householdId: string, userId: string): Promise<MembershipContext | null> {
+    const [row] = await db
+      .select({
+        householdId: householdMembers.householdId,
+        userId: householdMembers.userId,
+        role: householdMembers.role,
+      })
+      .from(householdMembers)
+      .where(
+        and(
+          eq(householdMembers.householdId, householdId),
+          eq(householdMembers.userId, userId)
+        )
+      )
+      .limit(1);
+
+    return row ?? null;
+  },
+
+  async requirePermission(
+    householdId: string,
+    userId: string,
+    action: PermissionAction
+  ): Promise<MembershipContext> {
+    const membership = await this.getMembership(householdId, userId);
+    if (!membership) {
+      // Return 404 to prevent household existence enumeration across tenants
+      throw AppError.notFound("Household not found");
+    }
+    if (!hasPermission(membership.role, action)) {
+      throw AppError.forbidden();
+    }
+    return membership;
+  },
+};

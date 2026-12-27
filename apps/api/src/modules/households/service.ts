@@ -1,0 +1,409 @@
+import { and, count, eq } from "drizzle-orm";
+import type {
+  HouseholdDTO,
+  HouseholdMemberDTO,
+  HouseholdRole,
+} from "@homestock/shared";
+import { db } from "../../db/client";
+import { householdMembers, households, users } from "../../db/schema/index";
+import { AppError } from "../../lib/errors";
+import {
+  assertCanManageTargetMember,
+  authorizationService,
+} from "../../security/authorization";
+import { wsHub } from "../../websocket/hub";
+import { auditLogService } from "../audit-logs/service";
+
+interface RequestMeta {
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+export const householdService = {
+  async listForUser(userId: string): Promise<HouseholdDTO[]> {
+    const rows = await db
+      .select({
+        id: households.id,
+        name: households.name,
+        timezone: households.timezone,
+        expiringSoonDays: households.expiringSoonDays,
+        role: householdMembers.role,
+        createdAt: households.createdAt,
+        updatedAt: households.updatedAt,
+      })
+      .from(householdMembers)
+      .innerJoin(households, eq(householdMembers.householdId, households.id))
+      .where(eq(householdMembers.userId, userId));
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      timezone: r.timezone,
+      expiringSoonDays: r.expiringSoonDays,
+      role: r.role,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  },
+
+  async getById(householdId: string, userId: string): Promise<HouseholdDTO> {
+    const membership = await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "household:view"
+    );
+    const [row] = await db
+      .select()
+      .from(households)
+      .where(eq(households.id, householdId))
+      .limit(1);
+
+    if (!row) {
+      throw AppError.notFound("Household not found");
+    }
+
+    return {
+      id: row.id,
+      name: row.name,
+      timezone: row.timezone,
+      expiringSoonDays: row.expiringSoonDays,
+      role: membership.role,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  },
+
+  async create(
+    userId: string,
+    input: { name: string; timezone: string; expiringSoonDays: number },
+    meta: RequestMeta
+  ): Promise<HouseholdDTO> {
+    const created = await db.transaction(async (tx) => {
+      const [household] = await tx
+        .insert(households)
+        .values({
+          name: input.name.trim(),
+          timezone: input.timezone,
+          expiringSoonDays: input.expiringSoonDays,
+          createdBy: userId,
+        })
+        .returning();
+
+      if (!household) {
+        throw AppError.internal("Failed to create household");
+      }
+
+      await tx.insert(householdMembers).values({
+        householdId: household.id,
+        userId,
+        role: "owner",
+      });
+
+      return household;
+    });
+
+    await auditLogService.record({
+      householdId: created.id,
+      actorUserId: userId,
+      action: "household.created",
+      resourceType: "household",
+      resourceId: created.id,
+      metadata: { name: created.name, timezone: created.timezone },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      id: created.id,
+      name: created.name,
+      timezone: created.timezone,
+      expiringSoonDays: created.expiringSoonDays,
+      role: "owner",
+      createdAt: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt.toISOString(),
+    };
+  },
+
+  async update(
+    householdId: string,
+    userId: string,
+    input: { name?: string; timezone?: string; expiringSoonDays?: number },
+    meta: RequestMeta
+  ): Promise<HouseholdDTO> {
+    const membership = await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "household:update"
+    );
+
+    const [updated] = await db
+      .update(households)
+      .set({
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.expiringSoonDays !== undefined
+          ? { expiringSoonDays: input.expiringSoonDays }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(households.id, householdId))
+      .returning();
+
+    if (!updated) {
+      throw AppError.notFound("Household not found");
+    }
+
+    await auditLogService.record({
+      householdId,
+      actorUserId: userId,
+      action: "household.updated",
+      resourceType: "household",
+      resourceId: householdId,
+      metadata: input,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      timezone: updated.timezone,
+      expiringSoonDays: updated.expiringSoonDays,
+      role: membership.role,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  },
+
+  async remove(
+    householdId: string,
+    userId: string,
+    meta: RequestMeta
+  ): Promise<void> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "household:delete"
+    );
+
+    await auditLogService.record({
+      householdId,
+      actorUserId: userId,
+      action: "household.deleted",
+      resourceType: "household",
+      resourceId: householdId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    await db.delete(households).where(eq(households.id, householdId));
+  },
+
+  async listMembers(
+    householdId: string,
+    userId: string
+  ): Promise<HouseholdMemberDTO[]> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "members:view"
+    );
+
+    const rows = await db
+      .select({
+        userId: users.id,
+        name: users.name,
+        email: users.email,
+        role: householdMembers.role,
+        joinedAt: householdMembers.createdAt,
+      })
+      .from(householdMembers)
+      .innerJoin(users, eq(householdMembers.userId, users.id))
+      .where(eq(householdMembers.householdId, householdId));
+
+    return rows.map((r) => ({
+      userId: r.userId,
+      name: r.name,
+      email: r.email,
+      role: r.role,
+      joinedAt: r.joinedAt.toISOString(),
+    }));
+  },
+
+  async updateMemberRole(
+    householdId: string,
+    actorUserId: string,
+    targetUserId: string,
+    newRole: HouseholdRole,
+    meta: RequestMeta
+  ): Promise<HouseholdMemberDTO> {
+    const actor = await authorizationService.requirePermission(
+      householdId,
+      actorUserId,
+      "members:change_role"
+    );
+
+    const updated = await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select()
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, targetUserId)
+          )
+        )
+        .limit(1);
+
+      if (!target) {
+        throw AppError.notFound("Member not found in household");
+      }
+
+      assertCanManageTargetMember(actor.role, target.role, newRole);
+
+      if (target.role === "owner" && newRole !== "owner") {
+        const [ownerCount] = await tx
+          .select({ total: count() })
+          .from(householdMembers)
+          .where(
+            and(
+              eq(householdMembers.householdId, householdId),
+              eq(householdMembers.role, "owner")
+            )
+          );
+        if (Number(ownerCount?.total ?? 0) <= 1) {
+          throw AppError.conflict("Cannot demote the last owner of the household");
+        }
+      }
+
+      await tx
+        .update(householdMembers)
+        .set({ role: newRole, updatedAt: new Date() })
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, targetUserId)
+          )
+        );
+
+      const [memberRow] = await tx
+        .select({
+          userId: users.id,
+          name: users.name,
+          email: users.email,
+          role: householdMembers.role,
+          joinedAt: householdMembers.createdAt,
+        })
+        .from(householdMembers)
+        .innerJoin(users, eq(householdMembers.userId, users.id))
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, targetUserId)
+          )
+        )
+        .limit(1);
+
+      if (!memberRow) {
+        throw AppError.notFound("Member not found");
+      }
+
+      return { previousRole: target.role, member: memberRow };
+    });
+
+    await auditLogService.record({
+      householdId,
+      actorUserId,
+      action: "household.member_role_changed",
+      resourceType: "household_member",
+      resourceId: targetUserId,
+      metadata: { previousRole: updated.previousRole, newRole },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    wsHub.publishToHousehold(householdId, "household.member.updated", {
+      userId: targetUserId,
+      role: newRole,
+    });
+
+    return {
+      userId: updated.member.userId,
+      name: updated.member.name,
+      email: updated.member.email,
+      role: updated.member.role,
+      joinedAt: updated.member.joinedAt.toISOString(),
+    };
+  },
+
+  async removeMember(
+    householdId: string,
+    actorUserId: string,
+    targetUserId: string,
+    meta: RequestMeta
+  ): Promise<void> {
+    const actor = await authorizationService.requirePermission(
+      householdId,
+      actorUserId,
+      "members:remove"
+    );
+
+    await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select()
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, targetUserId)
+          )
+        )
+        .limit(1);
+
+      if (!target) {
+        throw AppError.notFound("Member not found in household");
+      }
+
+      assertCanManageTargetMember(actor.role, target.role);
+
+      if (target.role === "owner") {
+        const [ownerCount] = await tx
+          .select({ total: count() })
+          .from(householdMembers)
+          .where(
+            and(
+              eq(householdMembers.householdId, householdId),
+              eq(householdMembers.role, "owner")
+            )
+          );
+        if (Number(ownerCount?.total ?? 0) <= 1) {
+          throw AppError.conflict("Cannot remove the last owner of the household");
+        }
+      }
+
+      await tx
+        .delete(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, targetUserId)
+          )
+        );
+    });
+
+    await auditLogService.record({
+      householdId,
+      actorUserId,
+      action: "household.member_removed",
+      resourceType: "household_member",
+      resourceId: targetUserId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    wsHub.publishToHousehold(householdId, "household.member.updated", {
+      userId: targetUserId,
+      removed: true,
+    });
+  },
+};

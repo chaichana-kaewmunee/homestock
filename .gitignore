@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.bun/
+
+# Environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Logs & temp
+*.log
+tmp/
+.DS_Store
+Thumbs.db
+
+# Playwright
+test-results/
+playwright-report/

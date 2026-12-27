@@ -1,0 +1,598 @@
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  ilike,
+  isNotNull,
+  isNull,
+  sql,
+} from "drizzle-orm";
+import {
+  calculateExpiryStatus,
+  roundQuantity,
+  type ExpiryStatus,
+  type InventoryItemDTO,
+  type InventorySortField,
+  type MovementType,
+  type SortDirection,
+} from "@homestock/shared";
+import { db } from "../../db/client";
+import {
+  categories,
+  households,
+  inventoryItems,
+  inventoryMovements,
+} from "../../db/schema/index";
+import { AppError, isPgErrorCode } from "../../lib/errors";
+import { authorizationService } from "../../security/authorization";
+import { wsHub } from "../../websocket/hub";
+import { auditLogService } from "../audit-logs/service";
+
+interface RequestMeta {
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+interface ItemRow {
+  item: typeof inventoryItems.$inferSelect;
+  categoryName: string | null;
+  categoryColor: string | null;
+}
+
+function toNumericString(value: number): string {
+  return roundQuantity(value).toFixed(3);
+}
+
+function toInventoryDTO(
+  row: ItemRow,
+  timezone: string,
+  expiringSoonDays: number
+): InventoryItemDTO {
+  const quantity = Number(row.item.quantity);
+  const lowStockThreshold = Number(row.item.lowStockThreshold);
+  const expiry = calculateExpiryStatus(
+    row.item.expiryDate,
+    timezone,
+    expiringSoonDays
+  );
+
+  return {
+    id: row.item.id,
+    householdId: row.item.householdId,
+    categoryId: row.item.categoryId,
+    categoryName: row.categoryName,
+    categoryColor: row.categoryColor,
+    name: row.item.name,
+    location: row.item.location,
+    quantity,
+    unit: row.item.unit,
+    lowStockThreshold,
+    isLowStock: lowStockThreshold > 0 && quantity <= lowStockThreshold,
+    purchaseDate: row.item.purchaseDate,
+    expiryDate: row.item.expiryDate,
+    expiryStatus: expiry.status,
+    daysUntilExpiry: expiry.daysUntilExpiry,
+    notes: row.item.notes,
+    archivedAt: row.item.archivedAt ? row.item.archivedAt.toISOString() : null,
+    createdAt: row.item.createdAt.toISOString(),
+    updatedAt: row.item.updatedAt.toISOString(),
+  };
+}
+
+function getOrderColumn(sortBy: InventorySortField) {
+  switch (sortBy) {
+    case "name":
+      return inventoryItems.name;
+    case "quantity":
+      return inventoryItems.quantity;
+    case "createdAt":
+      return inventoryItems.createdAt;
+    case "updatedAt":
+      return inventoryItems.updatedAt;
+    case "expiryDate":
+    default:
+      return inventoryItems.expiryDate;
+  }
+}
+
+async function getHouseholdSettings(householdId: string): Promise<{
+  timezone: string;
+  expiringSoonDays: number;
+}> {
+  const [row] = await db
+    .select({
+      timezone: households.timezone,
+      expiringSoonDays: households.expiringSoonDays,
+    })
+    .from(households)
+    .where(eq(households.id, householdId))
+    .limit(1);
+
+  if (!row) throw AppError.notFound("Household not found");
+  return row;
+}
+
+export const inventoryService = {
+  async list(
+    householdId: string,
+    userId: string,
+    query: {
+      page: number;
+      pageSize: number;
+      search?: string;
+      categoryId?: string;
+      location?: string;
+      expiryStatus?: ExpiryStatus;
+      lowStockOnly?: boolean;
+      includeArchived?: boolean;
+      sortBy: InventorySortField;
+      sortDir: SortDirection;
+    }
+  ): Promise<{ items: InventoryItemDTO[]; total: number }> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:view"
+    );
+    const settings = await getHouseholdSettings(householdId);
+
+    const conditions = [eq(inventoryItems.householdId, householdId)];
+    if (!query.includeArchived) {
+      conditions.push(isNull(inventoryItems.archivedAt));
+    }
+    if (query.categoryId) {
+      conditions.push(eq(inventoryItems.categoryId, query.categoryId));
+    }
+    if (query.location) {
+      conditions.push(ilike(inventoryItems.location, query.location));
+    }
+    if (query.search) {
+      conditions.push(ilike(inventoryItems.name, `%${query.search}%`));
+    }
+
+    const orderCol = getOrderColumn(query.sortBy);
+    const orderExpr = query.sortDir === "desc" ? desc(orderCol) : asc(orderCol);
+
+    const rows = await db
+      .select({
+        item: inventoryItems,
+        categoryName: categories.name,
+        categoryColor: categories.color,
+      })
+      .from(inventoryItems)
+      .leftJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .where(and(...conditions))
+      .orderBy(orderExpr, asc(inventoryItems.name));
+
+    let dtos = rows.map((r) =>
+      toInventoryDTO(r, settings.timezone, settings.expiringSoonDays)
+    );
+
+    if (query.expiryStatus) {
+      dtos = dtos.filter((d) => d.expiryStatus === query.expiryStatus);
+    }
+    if (query.lowStockOnly) {
+      dtos = dtos.filter((d) => d.isLowStock);
+    }
+
+    const total = dtos.length;
+    const offset = (query.page - 1) * query.pageSize;
+    const paged = dtos.slice(offset, offset + query.pageSize);
+
+    return { items: paged, total };
+  },
+
+  async getById(
+    householdId: string,
+    itemId: string,
+    userId: string
+  ): Promise<InventoryItemDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:view"
+    );
+    const settings = await getHouseholdSettings(householdId);
+
+    const [row] = await db
+      .select({
+        item: inventoryItems,
+        categoryName: categories.name,
+        categoryColor: categories.color,
+      })
+      .from(inventoryItems)
+      .leftJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .where(
+        and(
+          eq(inventoryItems.id, itemId),
+          eq(inventoryItems.householdId, householdId)
+        )
+      )
+      .limit(1);
+
+    if (!row) throw AppError.notFound("Inventory item not found");
+    return toInventoryDTO(row, settings.timezone, settings.expiringSoonDays);
+  },
+
+  async create(
+    householdId: string,
+    userId: string,
+    input: {
+      name: string;
+      categoryId?: string | null;
+      location: string;
+      quantity: number;
+      unit: string;
+      lowStockThreshold: number;
+      purchaseDate?: string | null;
+      expiryDate?: string | null;
+      notes?: string | null;
+    },
+    meta: RequestMeta
+  ): Promise<InventoryItemDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:create"
+    );
+    const settings = await getHouseholdSettings(householdId);
+
+    try {
+      const created = await db.transaction(async (tx) => {
+        const [item] = await tx
+          .insert(inventoryItems)
+          .values({
+            householdId,
+            categoryId: input.categoryId ?? null,
+            name: input.name.trim(),
+            location: input.location.trim(),
+            quantity: toNumericString(input.quantity),
+            unit: input.unit.trim(),
+            lowStockThreshold: toNumericString(input.lowStockThreshold),
+            purchaseDate: input.purchaseDate ?? null,
+            expiryDate: input.expiryDate ?? null,
+            notes: input.notes ?? null,
+            createdBy: userId,
+          })
+          .returning();
+
+        if (!item) throw AppError.internal("Failed to create inventory item");
+
+        await tx.insert(inventoryMovements).values({
+          householdId,
+          inventoryItemId: item.id,
+          actorUserId: userId,
+          movementType: "initial_stock",
+          quantityBefore: "0.000",
+          quantityChange: toNumericString(input.quantity),
+          quantityAfter: toNumericString(input.quantity),
+          reason: "Initial stock created",
+        });
+
+        return item;
+      });
+
+      await auditLogService.record({
+        householdId,
+        actorUserId: userId,
+        action: "inventory.created",
+        resourceType: "inventory_item",
+        resourceId: created.id,
+        metadata: { name: created.name, quantity: Number(created.quantity) },
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+
+      wsHub.publishToHousehold(householdId, "inventory.item.created", {
+        itemId: created.id,
+        name: created.name,
+      });
+
+      return this.getById(householdId, created.id, userId);
+    } catch (err: unknown) {
+      if (isPgErrorCode(err, "23503")) {
+        throw AppError.validation("Selected category does not belong to this household");
+      }
+      throw err;
+    }
+  },
+
+  async update(
+    householdId: string,
+    itemId: string,
+    userId: string,
+    input: {
+      name?: string;
+      categoryId?: string | null;
+      location?: string;
+      unit?: string;
+      lowStockThreshold?: number;
+      purchaseDate?: string | null;
+      expiryDate?: string | null;
+      notes?: string | null;
+    },
+    meta: RequestMeta
+  ): Promise<InventoryItemDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:update"
+    );
+
+    const [existing] = await db
+      .select()
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.id, itemId),
+          eq(inventoryItems.householdId, householdId)
+        )
+      )
+      .limit(1);
+
+    if (!existing) throw AppError.notFound("Inventory item not found");
+
+    const effectivePurchaseDate =
+      input.purchaseDate !== undefined ? input.purchaseDate : existing.purchaseDate;
+    const effectiveExpiryDate =
+      input.expiryDate !== undefined ? input.expiryDate : existing.expiryDate;
+
+    if (
+      effectivePurchaseDate &&
+      effectiveExpiryDate &&
+      effectivePurchaseDate > effectiveExpiryDate
+    ) {
+      throw AppError.validation("purchaseDate must not be after expiryDate");
+    }
+
+    try {
+      await db
+        .update(inventoryItems)
+        .set({
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
+          ...(input.location !== undefined
+            ? { location: input.location.trim() }
+            : {}),
+          ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
+          ...(input.lowStockThreshold !== undefined
+            ? { lowStockThreshold: toNumericString(input.lowStockThreshold) }
+            : {}),
+          ...(input.purchaseDate !== undefined
+            ? { purchaseDate: input.purchaseDate }
+            : {}),
+          ...(input.expiryDate !== undefined ? { expiryDate: input.expiryDate } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(inventoryItems.id, itemId),
+            eq(inventoryItems.householdId, householdId)
+          )
+        );
+
+      await auditLogService.record({
+        householdId,
+        actorUserId: userId,
+        action: "inventory.updated",
+        resourceType: "inventory_item",
+        resourceId: itemId,
+        metadata: input,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+
+      wsHub.publishToHousehold(householdId, "inventory.item.updated", { itemId });
+
+      return this.getById(householdId, itemId, userId);
+    } catch (err: unknown) {
+      if (isPgErrorCode(err, "23503")) {
+        throw AppError.validation("Selected category does not belong to this household");
+      }
+      throw err;
+    }
+  },
+
+  async adjustQuantity(
+    householdId: string,
+    itemId: string,
+    userId: string,
+    input: {
+      movementType: Exclude<MovementType, "initial_stock">;
+      quantityChange: number;
+      reason?: string | null;
+    },
+    meta: RequestMeta
+  ): Promise<InventoryItemDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:update"
+    );
+
+    const change = roundQuantity(input.quantityChange);
+    if (change === 0) {
+      throw AppError.validation("quantityChange must not be 0");
+    }
+
+    const result = await db.transaction(async (tx) => {
+      // Row-level lock prevents concurrent lost updates / negative stock
+      const [locked] = await tx
+        .select()
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.id, itemId),
+            eq(inventoryItems.householdId, householdId),
+            isNull(inventoryItems.archivedAt)
+          )
+        )
+        .for("update")
+        .limit(1);
+
+      if (!locked) {
+        throw AppError.notFound("Active inventory item not found");
+      }
+
+      const before = roundQuantity(Number(locked.quantity));
+      const after = roundQuantity(before + change);
+
+      if (after < 0) {
+        throw new AppError(
+          "INSUFFICIENT_QUANTITY",
+          `Cannot reduce quantity below 0 (current: ${before}, change: ${change})`,
+          409
+        );
+      }
+
+      await tx
+        .update(inventoryItems)
+        .set({
+          quantity: toNumericString(after),
+          updatedAt: new Date(),
+        })
+        .where(eq(inventoryItems.id, itemId));
+
+      const [movement] = await tx
+        .insert(inventoryMovements)
+        .values({
+          householdId,
+          inventoryItemId: itemId,
+          actorUserId: userId,
+          movementType: input.movementType,
+          quantityBefore: toNumericString(before),
+          quantityChange: toNumericString(change),
+          quantityAfter: toNumericString(after),
+          reason: input.reason ?? null,
+        })
+        .returning({ id: inventoryMovements.id });
+
+      return { before, after, change, movementId: movement?.id ?? null };
+    });
+
+    await auditLogService.record({
+      householdId,
+      actorUserId: userId,
+      action: "inventory.quantity_adjusted",
+      resourceType: "inventory_item",
+      resourceId: itemId,
+      metadata: {
+        movementType: input.movementType,
+        quantityBefore: result.before,
+        quantityChange: result.change,
+        quantityAfter: result.after,
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    wsHub.publishToHousehold(householdId, "inventory.movement.created", {
+      itemId,
+      movementId: result.movementId,
+      quantityAfter: result.after,
+    });
+
+    return this.getById(householdId, itemId, userId);
+  },
+
+  async archive(
+    householdId: string,
+    itemId: string,
+    userId: string,
+    meta: RequestMeta
+  ): Promise<void> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:delete"
+    );
+
+    const [updated] = await db
+      .update(inventoryItems)
+      .set({ archivedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(inventoryItems.id, itemId),
+          eq(inventoryItems.householdId, householdId),
+          isNull(inventoryItems.archivedAt)
+        )
+      )
+      .returning({ id: inventoryItems.id });
+
+    if (!updated) throw AppError.notFound("Active inventory item not found");
+
+    await auditLogService.record({
+      householdId,
+      actorUserId: userId,
+      action: "inventory.archived",
+      resourceType: "inventory_item",
+      resourceId: itemId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    wsHub.publishToHousehold(householdId, "inventory.item.archived", { itemId });
+  },
+
+  async restore(
+    householdId: string,
+    itemId: string,
+    userId: string,
+    meta: RequestMeta
+  ): Promise<InventoryItemDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:update"
+    );
+
+    const [updated] = await db
+      .update(inventoryItems)
+      .set({ archivedAt: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(inventoryItems.id, itemId),
+          eq(inventoryItems.householdId, householdId),
+          isNotNull(inventoryItems.archivedAt)
+        )
+      )
+      .returning({ id: inventoryItems.id });
+
+    if (!updated) throw AppError.notFound("Archived inventory item not found");
+
+    await auditLogService.record({
+      householdId,
+      actorUserId: userId,
+      action: "inventory.restored",
+      resourceType: "inventory_item",
+      resourceId: itemId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    wsHub.publishToHousehold(householdId, "inventory.item.restored", { itemId });
+    return this.getById(householdId, itemId, userId);
+  },
+
+  async listLocations(householdId: string, userId: string): Promise<string[]> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:view"
+    );
+    const rows = await db
+      .selectDistinct({ location: inventoryItems.location })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.householdId, householdId),
+          isNull(inventoryItems.archivedAt),
+          sql`btrim(${inventoryItems.location}) <> ''`
+        )
+      )
+      .orderBy(asc(inventoryItems.location));
+    return rows.map((r) => r.location);
+  },
+};

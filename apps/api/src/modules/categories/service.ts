@@ -1,0 +1,198 @@
+import { and, asc, eq } from "drizzle-orm";
+import type { CategoryDTO } from "@homestock/shared";
+import { db } from "../../db/client";
+import { categories } from "../../db/schema/index";
+import { AppError, isPgErrorCode } from "../../lib/errors";
+import { authorizationService } from "../../security/authorization";
+import { wsHub } from "../../websocket/hub";
+import { auditLogService } from "../audit-logs/service";
+
+interface RequestMeta {
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+function toCategoryDTO(row: typeof categories.$inferSelect): CategoryDTO {
+  return {
+    id: row.id,
+    householdId: row.householdId,
+    name: row.name,
+    color: row.color,
+    icon: row.icon,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export const categoryService = {
+  async list(householdId: string, userId: string): Promise<CategoryDTO[]> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "inventory:view"
+    );
+    const rows = await db
+      .select()
+      .from(categories)
+      .where(eq(categories.householdId, householdId))
+      .orderBy(asc(categories.name));
+
+    return rows.map(toCategoryDTO);
+  },
+
+  async create(
+    householdId: string,
+    userId: string,
+    input: { name: string; color: string; icon: string },
+    meta: RequestMeta
+  ): Promise<CategoryDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "categories:manage"
+    );
+
+    try {
+      const [created] = await db
+        .insert(categories)
+        .values({
+          householdId,
+          name: input.name.trim(),
+          color: input.color,
+          icon: input.icon.trim(),
+        })
+        .returning();
+
+      if (!created) throw AppError.internal("Failed to create category");
+
+      await auditLogService.record({
+        householdId,
+        actorUserId: userId,
+        action: "category.created",
+        resourceType: "category",
+        resourceId: created.id,
+        metadata: { name: created.name },
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+
+      wsHub.publishToHousehold(householdId, "category.updated", {
+        categoryId: created.id,
+        action: "created",
+      });
+
+      return toCategoryDTO(created);
+    } catch (err: unknown) {
+      if (isPgErrorCode(err, "23505")) {
+        throw AppError.conflict("A category with this name already exists");
+      }
+      throw err;
+    }
+  },
+
+  async update(
+    householdId: string,
+    categoryId: string,
+    userId: string,
+    input: { name?: string; color?: string; icon?: string },
+    meta: RequestMeta
+  ): Promise<CategoryDTO> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "categories:manage"
+    );
+
+    try {
+      const [updated] = await db
+        .update(categories)
+        .set({
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.color !== undefined ? { color: input.color } : {}),
+          ...(input.icon !== undefined ? { icon: input.icon.trim() } : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(categories.id, categoryId),
+            eq(categories.householdId, householdId)
+          )
+        )
+        .returning();
+
+      if (!updated) throw AppError.notFound("Category not found");
+
+      await auditLogService.record({
+        householdId,
+        actorUserId: userId,
+        action: "category.updated",
+        resourceType: "category",
+        resourceId: categoryId,
+        metadata: input,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+
+      wsHub.publishToHousehold(householdId, "category.updated", {
+        categoryId: updated.id,
+        action: "updated",
+      });
+
+      return toCategoryDTO(updated);
+    } catch (err: unknown) {
+      if (isPgErrorCode(err, "23505")) {
+        throw AppError.conflict("A category with this name already exists");
+      }
+      throw err;
+    }
+  },
+
+  async remove(
+    householdId: string,
+    categoryId: string,
+    userId: string,
+    meta: RequestMeta
+  ): Promise<void> {
+    await authorizationService.requirePermission(
+      householdId,
+      userId,
+      "categories:manage"
+    );
+
+    try {
+      const [deleted] = await db
+        .delete(categories)
+        .where(
+          and(
+            eq(categories.id, categoryId),
+            eq(categories.householdId, householdId)
+          )
+        )
+        .returning({ id: categories.id });
+
+      if (!deleted) throw AppError.notFound("Category not found");
+
+      await auditLogService.record({
+        householdId,
+        actorUserId: userId,
+        action: "category.deleted",
+        resourceType: "category",
+        resourceId: categoryId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+
+      wsHub.publishToHousehold(householdId, "category.updated", {
+        categoryId,
+        action: "deleted",
+      });
+    } catch (err: unknown) {
+      if (isPgErrorCode(err, "23503")) {
+        throw AppError.conflict(
+          "Cannot delete a category that is still assigned to inventory items"
+        );
+      }
+      throw err;
+    }
+  },
+};

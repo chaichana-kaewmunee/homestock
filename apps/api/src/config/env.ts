@@ -1,0 +1,130 @@
+import { z } from "zod";
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z
+    .string()
+    .min(1)
+    .default("postgresql://homestock:homestock_dev_password@localhost:5432/homestock"),
+  TEST_DATABASE_URL: z.string().optional(),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  WEB_ORIGIN: z.string().url().default("http://localhost:5173"),
+  CORS_ORIGINS: z.string().default("http://localhost:5173"),
+  SESSION_SECRET: z
+    .string()
+    .min(16)
+    .default("dev-only-insecure-session-secret-change-in-production"),
+  SESSION_MAX_AGE: z.coerce.number().int().min(60).default(604800),
+  COOKIE_SECURE: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === "true")),
+  COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
+  COOKIE_NAME: z.string().min(1).default("homestock_session"),
+  RATE_LIMIT_WINDOW: z.coerce.number().int().min(1).default(60),
+  RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(120),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(15),
+  EXPIRING_SOON_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  NOTIFICATION_WORKER_ENABLED: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  NOTIFICATION_WORKER_INTERVAL: z.coerce.number().int().min(1000).default(30000),
+  NOTIFICATION_MAX_RETRIES: z.coerce.number().int().min(1).max(20).default(5),
+  NOTIFICATION_LOCK_TIMEOUT: z.coerce.number().int().min(5000).default(120000),
+  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+});
+
+export interface AppConfig {
+  nodeEnv: "development" | "test" | "production";
+  isProduction: boolean;
+  isTest: boolean;
+  databaseUrl: string;
+  apiPort: number;
+  webOrigin: string;
+  corsOrigins: string[];
+  sessionSecret: string;
+  sessionMaxAgeSeconds: number;
+  cookieSecure: boolean;
+  cookieSameSite: "lax" | "strict" | "none";
+  cookieName: string;
+  rateLimitWindowSeconds: number;
+  rateLimitMax: number;
+  authRateLimitMax: number;
+  expiringSoonDays: number;
+  notificationWorkerEnabled: boolean;
+  notificationWorkerIntervalMs: number;
+  notificationMaxRetries: number;
+  notificationLockTimeoutMs: number;
+  logLevel: "debug" | "info" | "warn" | "error";
+}
+
+function loadConfig(): AppConfig {
+  const parsed = envSchema.safeParse(process.env);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `${i.path.join(".")}: ${i.message}`)
+      .join("; ");
+    throw new Error(`Invalid environment configuration: ${details}`);
+  }
+
+  const raw = parsed.data;
+  const isProduction = raw.NODE_ENV === "production";
+  const isTest = raw.NODE_ENV === "test";
+
+  if (isProduction) {
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL is required in production");
+    }
+    if (
+      !process.env.SESSION_SECRET ||
+      raw.SESSION_SECRET.length < 32 ||
+      raw.SESSION_SECRET.includes("dev-only") ||
+      raw.SESSION_SECRET.includes("change-me")
+    ) {
+      throw new Error(
+        "SESSION_SECRET must be explicitly set to a strong secret (>= 32 chars) in production"
+      );
+    }
+    if (raw.COOKIE_SECURE === false) {
+      throw new Error("COOKIE_SECURE cannot be false in production");
+    }
+  }
+
+  const databaseUrl =
+    isTest && raw.TEST_DATABASE_URL ? raw.TEST_DATABASE_URL : raw.DATABASE_URL;
+
+  const corsOrigins = raw.CORS_ORIGINS.split(",")
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0);
+
+  if (!corsOrigins.includes(raw.WEB_ORIGIN)) {
+    corsOrigins.push(raw.WEB_ORIGIN);
+  }
+
+  return {
+    nodeEnv: raw.NODE_ENV,
+    isProduction,
+    isTest,
+    databaseUrl,
+    apiPort: raw.API_PORT,
+    webOrigin: raw.WEB_ORIGIN,
+    corsOrigins,
+    sessionSecret: raw.SESSION_SECRET,
+    sessionMaxAgeSeconds: raw.SESSION_MAX_AGE,
+    cookieSecure: raw.COOKIE_SECURE ?? isProduction,
+    cookieSameSite: raw.COOKIE_SAME_SITE,
+    cookieName: raw.COOKIE_NAME,
+    rateLimitWindowSeconds: raw.RATE_LIMIT_WINDOW,
+    rateLimitMax: raw.RATE_LIMIT_MAX,
+    authRateLimitMax: raw.AUTH_RATE_LIMIT_MAX,
+    expiringSoonDays: raw.EXPIRING_SOON_DAYS,
+    notificationWorkerEnabled: isTest ? false : raw.NOTIFICATION_WORKER_ENABLED,
+    notificationWorkerIntervalMs: raw.NOTIFICATION_WORKER_INTERVAL,
+    notificationMaxRetries: raw.NOTIFICATION_MAX_RETRIES,
+    notificationLockTimeoutMs: raw.NOTIFICATION_LOCK_TIMEOUT,
+    logLevel: raw.LOG_LEVEL,
+  };
+}
+
+export const config: AppConfig = loadConfig();
