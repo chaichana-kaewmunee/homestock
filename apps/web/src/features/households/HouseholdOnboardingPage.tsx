@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { HouseholdDTO } from "@homestock/shared";
 import { Alert, Button, Card, Input, PageHeader } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
@@ -8,9 +8,10 @@ import { useApp } from "../../lib/context";
 export function HouseholdOnboardingPage() {
   const { households, selectHousehold, refreshHouseholds } = useApp();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [name, setName] = useState("");
   const [timezone, setTimezone] = useState("Asia/Bangkok");
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(searchParams.get("token") ?? "");
   const [creating, setCreating] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [message, setMessage] = useState<{ variant: "error" | "success"; text: string } | null>(null);

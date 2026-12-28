@@ -2,7 +2,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppLayout } from "../components/layout/AppLayout";
 import { MembersPage } from "../features/households/HouseholdManagementPages";
+import { HouseholdOnboardingPage } from "../features/households/HouseholdOnboardingPage";
 import { InventoryFormPage } from "../features/inventory/InventoryFormPage";
 import { MovementsPage } from "../features/inventory-movements/MovementsPage";
 import { AppProvider, useApp } from "../lib/context";
@@ -607,5 +609,130 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
       expect.stringContaining("/api/households/hh-1/members/member-1"),
       expect.objectContaining({ method: "DELETE" })
     );
+  });
+
+  it("RBAC UI: hides Categories & Settings links for member and shows them for owner/admin", async () => {
+    const mockForRole = (role: "owner" | "admin" | "member") =>
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/api/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                user: {
+                  id: "u-1",
+                  name: "Role User",
+                  email: "role@example.com",
+                  isActive: true,
+                  createdAt: new Date().toISOString(),
+                },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.endsWith("/api/households")) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: "hh-1",
+                  name: "Role Home",
+                  timezone: "Asia/Bangkok",
+                  expiringSoonDays: 7,
+                  role,
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (url.includes("/dashboard")) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: { unreadNotifications: 0 },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+        });
+      });
+
+    mockForRole("member");
+    const { unmount } = render(
+      <MemoryRouter>
+        <AppProvider>
+          <AppLayout>
+            <div>Content</div>
+          </AppLayout>
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Member")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Categories" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inventory" })).toBeInTheDocument();
+    unmount();
+
+    vi.restoreAllMocks();
+    mockForRole("owner");
+    render(
+      <MemoryRouter>
+        <AppProvider>
+          <AppLayout>
+            <div>Content</div>
+          </AppLayout>
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Owner")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Categories" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("HouseholdOnboardingPage pre-fills invite token from ?token= query param", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "u-1",
+                name: "Invitee",
+                email: "invitee@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200,
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/households/accept-invite?token=invite-xyz-789"]}>
+        <AppProvider>
+          <HouseholdOnboardingPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const tokenInput = await screen.findByLabelText("Invitation token");
+    expect(tokenInput).toHaveValue("invite-xyz-789");
   });
 });

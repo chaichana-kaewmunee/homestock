@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import type { HouseholdRole } from "@homestock/shared";
 import { AppLayout } from "./components/layout/AppLayout";
 import {
   ForgotPasswordPage,
@@ -37,6 +38,20 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function RoleRoute({
+  allowed,
+  children,
+}: {
+  allowed: readonly HouseholdRole[];
+  children: ReactNode;
+}) {
+  const { activeHousehold } = useApp();
+  if (!activeHousehold || !allowed.includes(activeHousehold.role)) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -46,6 +61,14 @@ function AppRoutes() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         path="/households"
+        element={
+          <ProtectedRoute>
+            <HouseholdOnboardingPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/households/accept-invite"
         element={
           <ProtectedRoute>
             <HouseholdOnboardingPage />
@@ -69,7 +92,14 @@ function AppRoutes() {
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/shopping-list" element={<ShoppingListPage />} />
                 <Route path="/members" element={<MembersPage />} />
-                <Route path="/settings" element={<HouseholdSettingsPage />} />
+                <Route
+                  path="/settings"
+                  element={
+                    <RoleRoute allowed={["owner", "admin"]}>
+                      <HouseholdSettingsPage />
+                    </RoleRoute>
+                  }
+                />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

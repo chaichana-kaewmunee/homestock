@@ -121,6 +121,9 @@ export function DashboardPage() {
     },
   ];
 
+  const canManageHousehold =
+    activeHousehold.role === "owner" || activeHousehold.role === "admin";
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -141,6 +144,11 @@ export function DashboardPage() {
             <Link to="/shopping-list">
               <Button variant="secondary">Shopping list</Button>
             </Link>
+            {canManageHousehold && (
+              <Link to="/members">
+                <Button variant="secondary">Manage members</Button>
+              </Link>
+            )}
           </>
         }
       />

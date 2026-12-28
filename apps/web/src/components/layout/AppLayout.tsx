@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
-import type { DashboardSummaryDTO } from "@homestock/shared";
+import type { DashboardSummaryDTO, HouseholdRole } from "@homestock/shared";
 import {
   Bell,
   Calendar,
@@ -20,7 +20,20 @@ import {
 import { apiRequest } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
-const NAV_GROUPS = [
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  allowedRoles?: readonly HouseholdRole[];
+}
+
+const ROLE_LABELS: Record<HouseholdRole, string> = {
+  owner: "Owner",
+  admin: "Admin",
+  member: "Member",
+};
+
+const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "Overview",
     items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }],
@@ -32,7 +45,12 @@ const NAV_GROUPS = [
       { to: "/calendar", label: "Calendar", icon: Calendar },
       { to: "/movements", label: "History", icon: History },
       { to: "/shopping-list", label: "Shopping list", icon: ShoppingCart },
-      { to: "/categories", label: "Categories", icon: Tag },
+      {
+        to: "/categories",
+        label: "Categories",
+        icon: Tag,
+        allowedRoles: ["owner", "admin"],
+      },
     ],
   },
   {
@@ -40,7 +58,12 @@ const NAV_GROUPS = [
     items: [
       { to: "/notifications", label: "Notifications", icon: Bell },
       { to: "/members", label: "Members", icon: Users },
-      { to: "/settings", label: "Settings", icon: Settings },
+      {
+        to: "/settings",
+        label: "Settings",
+        icon: Settings,
+        allowedRoles: ["owner", "admin"],
+      },
     ],
   },
 ];
@@ -151,12 +174,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
       {households.length > 0 && (
         <div className="border-b border-stone-200 px-3 py-3">
-          <label
-            htmlFor="household-switcher"
-            className="mb-1 block text-xs font-medium text-stone-600"
-          >
-            Household
-          </label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label
+              htmlFor="household-switcher"
+              className="block text-xs font-medium text-stone-600"
+            >
+              Household
+            </label>
+            {activeHousehold && (
+              <span className="inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                {ROLE_LABELS[activeHousehold.role]}
+              </span>
+            )}
+          </div>
           <select
             id="household-switcher"
             value={activeHousehold?.id ?? ""}
@@ -173,12 +203,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
       )}
 
       <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-4" aria-label="Main">
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((group) => {
+          const visibleItems = group.items.filter(
+            (item) =>
+              !item.allowedRoles ||
+              (activeHousehold
+                ? item.allowedRoles.includes(activeHousehold.role)
+                : false)
+          );
+          if (visibleItems.length === 0) return null;
+          return (
           <div key={group.label} className="space-y-1">
             <p className="px-3 text-xs font-medium text-stone-500">
               {group.label}
             </p>
-            {group.items.map(({ to, label, icon: Icon }) => (
+            {visibleItems.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -203,7 +242,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
               </NavLink>
             ))}
           </div>
-        ))}
+          );
+        })}
       </nav>
 
       <div className="border-t border-stone-200 p-3 space-y-1">
