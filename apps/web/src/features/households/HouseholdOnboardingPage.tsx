@@ -11,10 +11,14 @@ export function HouseholdOnboardingPage() {
   const [name, setName] = useState("");
   const [timezone, setTimezone] = useState("Asia/Bangkok");
   const [token, setToken] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [accepting, setAccepting] = useState(false);
   const [message, setMessage] = useState<{ variant: "error" | "success"; text: string } | null>(null);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (creating) return;
+    setCreating(true);
     setMessage(null);
     try {
       const res = await apiRequest<HouseholdDTO>("/api/households", {
@@ -29,11 +33,15 @@ export function HouseholdOnboardingPage() {
         variant: "error",
         text: err instanceof ApiClientError ? err.message : "Failed to create household",
       });
+    } finally {
+      setCreating(false);
     }
   };
 
   const handleAccept = async (e: FormEvent) => {
     e.preventDefault();
+    if (accepting) return;
+    setAccepting(true);
     setMessage(null);
     try {
       const res = await apiRequest<{ householdId: string }>(
@@ -51,6 +59,8 @@ export function HouseholdOnboardingPage() {
         variant: "error",
         text: err instanceof ApiClientError ? err.message : "Invalid invitation token",
       });
+    } finally {
+      setAccepting(false);
     }
   };
 
@@ -103,8 +113,8 @@ export function HouseholdOnboardingPage() {
               onChange={(e) => setTimezone(e.target.value)}
               required
             />
-            <Button type="submit" className="w-full">
-              Create household
+            <Button type="submit" className="w-full" disabled={creating}>
+              {creating ? "Creating..." : "Create household"}
             </Button>
           </form>
         </Card>
@@ -119,8 +129,8 @@ export function HouseholdOnboardingPage() {
               onChange={(e) => setToken(e.target.value)}
               required
             />
-            <Button type="submit" variant="secondary" className="w-full">
-              Accept invitation
+            <Button type="submit" variant="secondary" className="w-full" disabled={accepting}>
+              {accepting ? "Accepting..." : "Accept invitation"}
             </Button>
           </form>
         </Card>

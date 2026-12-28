@@ -134,6 +134,8 @@ export const inventoryService = {
       categoryId?: string;
       location?: string;
       expiryStatus?: ExpiryStatus;
+      expiryFrom?: string;
+      expiryTo?: string;
       lowStockOnly?: boolean;
       includeArchived?: boolean;
       sortBy: InventorySortField;
@@ -206,6 +208,23 @@ export const inventoryService = {
         and(
           sql`${inventoryItems.lowStockThreshold} > 0`,
           sql`${inventoryItems.quantity} <= ${inventoryItems.lowStockThreshold}`
+        )!
+      );
+    }
+
+    if (query.expiryFrom) {
+      conditions.push(
+        and(
+          isNotNull(inventoryItems.expiryDate),
+          sql`${inventoryItems.expiryDate} >= ${query.expiryFrom}`
+        )!
+      );
+    }
+    if (query.expiryTo) {
+      conditions.push(
+        and(
+          isNotNull(inventoryItems.expiryDate),
+          lte(inventoryItems.expiryDate, query.expiryTo)
         )!
       );
     }

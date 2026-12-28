@@ -205,9 +205,13 @@ export function ProfilePage() {
   } | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const handleSaveName = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingName) return;
+    setSavingName(true);
     setMessage(null);
     try {
       const res = await apiRequest<{ user: UserDTO }>("/api/users/me", {
@@ -221,11 +225,15 @@ export function ProfilePage() {
         variant: "error",
         text: err instanceof ApiClientError ? err.message : "Update failed",
       });
+    } finally {
+      setSavingName(false);
     }
   };
 
   const handlePasswordChange = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingPassword) return;
+    setSavingPassword(true);
     setMessage(null);
     try {
       await apiRequest("/api/users/me/password", {
@@ -243,6 +251,8 @@ export function ProfilePage() {
         variant: "error",
         text: err instanceof ApiClientError ? err.message : "Update failed",
       });
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -287,7 +297,9 @@ export function ProfilePage() {
             onChange={(e) => setName(e.target.value)}
             required
           />
-          <Button type="submit">Save changes</Button>
+          <Button type="submit" disabled={savingName}>
+            {savingName ? "Saving..." : "Save changes"}
+          </Button>
         </form>
       </Card>
 
@@ -312,7 +324,9 @@ export function ProfilePage() {
             minLength={8}
             required
           />
-          <Button type="submit">Update password</Button>
+          <Button type="submit" disabled={savingPassword}>
+            {savingPassword ? "Updating..." : "Update password"}
+          </Button>
         </form>
       </Card>
 

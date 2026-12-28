@@ -33,6 +33,7 @@ export function MembersPage() {
   const [invitedEmail, setInvitedEmail] = useState("");
   const [role, setRole] = useState<"member" | "admin">("member");
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [tokenCopied, setTokenCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [memberToRemove, setMemberToRemove] = useState<HouseholdMemberDTO | null>(
@@ -181,6 +182,7 @@ export function MembersPage() {
         body: JSON.stringify({ invitedEmail, role, expiresInDays: 7 }),
       });
       setInvitedEmail("");
+      setTokenCopied(false);
       setCreatedToken(res.data.inviteToken);
       await load();
     } catch (err) {
@@ -223,10 +225,30 @@ export function MembersPage() {
         />
       )}
       {createdToken && (
-        <Alert
-          variant="success"
-          message={`Invitation created! Share this one-time token: ${createdToken}`}
-        />
+        <div className="space-y-2">
+          <Alert
+            variant="success"
+            message={`Invitation created! Share this one-time token: ${createdToken}`}
+            onDismiss={() => {
+              setCreatedToken(null);
+              setTokenCopied(false);
+            }}
+          />
+          <div className="flex items-center justify-between gap-2 text-xs text-stone-600 px-1">
+            <span>Shown once only. Do not share in public channels.</span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void navigator.clipboard?.writeText(createdToken);
+                setTokenCopied(true);
+              }}
+            >
+              {tokenCopied ? "Copied" : "Copy token"}
+            </Button>
+          </div>
+        </div>
       )}
 
       <Card className="p-6">

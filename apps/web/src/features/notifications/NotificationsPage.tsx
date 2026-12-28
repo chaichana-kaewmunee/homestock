@@ -188,7 +188,7 @@ export function NotificationsPage() {
               <div
                 key={n.id}
                 className={`flex items-start justify-between gap-4 p-4 ${
-                  n.isRead ? "bg-white" : "bg-emerald-50/40"
+                  n.isRead ? "bg-surface" : "bg-brand-50/50"
                 }`}
               >
                 <div>
@@ -196,7 +196,7 @@ export function NotificationsPage() {
                     <span className="font-medium text-stone-900">{n.title}</span>
                     {!n.isRead && (
                       <span
-                        className="h-2 w-2 rounded-full bg-emerald-600"
+                        className="h-2 w-2 rounded-full bg-brand-600"
                         role="img"
                         aria-label="Unread"
                       />

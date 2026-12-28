@@ -423,4 +423,30 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     expect(freshPatch.status).toBe(200);
     expect((await freshPatch.json()).data.version).toBe(3);
   });
+
+  it("CW-15: issuing a second invitation for the same email revokes the previous active invitation", async () => {
+    const email = `reinvite-${suffix}@test.local`;
+    const first = await jsonPost(
+      `/api/households/${householdAId}/invitations`,
+      { invitedEmail: email, role: "member" },
+      cookieA
+    );
+    expect(first.status).toBe(201);
+    const firstId = (first.body.data as { invitation: { id: string } }).invitation.id;
+
+    const second = await jsonPost(
+      `/api/households/${householdAId}/invitations`,
+      { invitedEmail: email, role: "admin" },
+      cookieA
+    );
+    expect(second.status).toBe(201);
+
+    const listRes = await jsonGet(
+      `/api/households/${householdAId}/invitations?page=1&pageSize=20`,
+      cookieA
+    );
+    const rows = listRes.body.data as Array<{ id: string; revokedAt: string | null }>;
+    const oldRow = rows.find((r) => r.id === firstId);
+    expect(oldRow?.revokedAt).not.toBeNull();
+  });
 });

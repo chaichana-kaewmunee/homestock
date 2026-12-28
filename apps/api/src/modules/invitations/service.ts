@@ -104,17 +104,34 @@ export const invitationService = {
     const tokenHash = sha256Hex(rawToken);
     const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000);
 
-    const [created] = await db
-      .insert(invitations)
-      .values({
-        householdId,
-        invitedEmail,
-        tokenHash,
-        role: input.role,
-        expiresAt,
-        createdBy: actorUserId,
-      })
-      .returning();
+    const created = await db.transaction(async (tx) => {
+      // Revoke any previous active invitation for the same (householdId, email) (CW-15)
+      await tx
+        .update(invitations)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            eq(invitations.householdId, householdId),
+            eq(invitations.invitedEmail, invitedEmail),
+            isNull(invitations.acceptedAt),
+            isNull(invitations.revokedAt)
+          )
+        );
+
+      const [row] = await tx
+        .insert(invitations)
+        .values({
+          householdId,
+          invitedEmail,
+          tokenHash,
+          role: input.role,
+          expiresAt,
+          createdBy: actorUserId,
+        })
+        .returning();
+
+      return row;
+    });
 
     if (!created) {
       throw AppError.internal("Failed to create invitation");

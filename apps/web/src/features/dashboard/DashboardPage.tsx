@@ -256,7 +256,7 @@ export function DashboardPage() {
                 <div className="flex items-center gap-4 text-sm tabular-nums">
                   <span
                     className={`font-semibold ${
-                      m.quantityChange >= 0 ? "text-[#067647]" : "text-[#b42318]"
+                      m.quantityChange >= 0 ? "text-success-fg" : "text-danger-fg"
                     }`}
                   >
                     {m.quantityChange >= 0 ? "+" : ""}

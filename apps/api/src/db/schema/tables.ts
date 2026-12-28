@@ -88,6 +88,7 @@ export const sessions = pgTable(
     unique("sessions_token_hash_unique").on(table.tokenHash),
     index("sessions_user_id_idx").on(table.userId),
     index("sessions_expires_at_idx").on(table.expiresAt),
+    index("sessions_revoked_at_idx").on(table.revokedAt),
   ]
 );
 
@@ -241,6 +242,10 @@ export const inventoryItems = pgTable(
       table.householdId,
       table.archivedAt
     ),
+    index("inventory_items_household_category_idx").on(
+      table.householdId,
+      table.categoryId
+    ),
   ]
 );
 
@@ -323,6 +328,7 @@ export const notifications = pgTable(
       table.householdId,
       table.createdAt
     ),
+    index("notifications_created_at_idx").on(table.createdAt),
   ]
 );
 

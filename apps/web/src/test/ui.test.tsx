@@ -127,4 +127,27 @@ describe("UI Components — Accessibility & Behavior", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss message" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
+
+  it("CW-16: traps Tab focus inside Modal", async () => {
+    const user = userEvent.setup();
+    render(
+      <div>
+        <button type="button">Outside button</button>
+        <Modal open={true} title="Focus Trap" onClose={() => {}}>
+          <button type="button">First inside</button>
+          <button type="button">Last inside</button>
+        </Modal>
+      </div>
+    );
+
+    const closeBtn = screen.getByRole("button", { name: "Close modal" });
+    expect(closeBtn).toHaveFocus();
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "First inside" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Last inside" })).toHaveFocus();
+    await user.tab();
+    expect(closeBtn).toHaveFocus();
+  });
 });

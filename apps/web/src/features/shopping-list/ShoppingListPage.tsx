@@ -33,6 +33,7 @@ export function ShoppingListPage() {
   const [editUnit, setEditUnit] = useState("pcs");
   const [editNotes, setEditNotes] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ShoppingItemDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +75,8 @@ export function ShoppingListPage() {
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeHousehold) return;
+    if (!activeHousehold || adding) return;
+    setAdding(true);
     setError(null);
     try {
       await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
@@ -96,6 +98,8 @@ export function ShoppingListPage() {
           ? err.message
           : "Unable to add shopping item."
       );
+    } finally {
+      setAdding(false);
     }
   };
 
@@ -224,8 +228,8 @@ export function ShoppingListPage() {
               />
             </div>
             <div className="sm:col-span-2">
-              <Button type="submit" className="w-full">
-                Add
+              <Button type="submit" className="w-full" disabled={adding}>
+                {adding ? "Adding..." : "Add"}
               </Button>
             </div>
           </div>

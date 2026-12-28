@@ -57,6 +57,7 @@ export function CategoriesPage() {
   const [editColor, setEditColor] = useState("#10b981");
   const [editIcon, setEditIcon] = useState("package");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CategoryDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +92,8 @@ export function CategoriesPage() {
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeHousehold) return;
+    if (!activeHousehold || creating) return;
+    setCreating(true);
     setError(null);
     setFeedback(null);
     try {
@@ -107,6 +109,8 @@ export function CategoriesPage() {
       setError(
         err instanceof ApiClientError ? err.message : "Failed to create category"
       );
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -227,8 +231,8 @@ export function CategoriesPage() {
               />
             </div>
             <div className="sm:col-span-2">
-              <Button type="submit" className="w-full">
-                Add
+              <Button type="submit" className="w-full" disabled={creating}>
+                {creating ? "Adding..." : "Add"}
               </Button>
             </div>
           </form>

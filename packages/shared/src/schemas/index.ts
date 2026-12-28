@@ -247,6 +247,8 @@ export const inventoryListQuerySchema = paginationQuerySchema.extend({
   categoryId: uuidSchema.optional(),
   location: z.string().trim().max(100).optional(),
   expiryStatus: z.enum(EXPIRY_STATUSES).optional(),
+  expiryFrom: dateOnlySchema.optional(),
+  expiryTo: dateOnlySchema.optional(),
   lowStockOnly: z
     .enum(["true", "false"])
     .transform((v) => v === "true")

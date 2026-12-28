@@ -19,7 +19,10 @@ import { shoppingListService } from "../../src/modules/shopping-list/service";
 import { authService } from "../../src/modules/auth/service";
 import { escapeLikePattern, inventoryService } from "../../src/modules/inventory/service";
 import { authorizationService } from "../../src/security/authorization";
-import { pruneExpiredRecords } from "../../src/workers/notification-worker";
+import {
+  pruneExpiredRecords,
+  recoverStuckJobs,
+} from "../../src/workers/notification-worker";
 
 const dbAvailable = await checkDatabaseHealth();
 
@@ -556,5 +559,77 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       meta
     );
     expect(updatedAfterRestore.name).toBe(`Restored-${suffix}`);
+  });
+
+  it("CW-20, CW-22 & recoverStuckJobs: filters expiryFrom/expiryTo, blocks case-insensitive duplicate categories, and recovers expired worker locks", async () => {
+    // CW-20: expiryFrom / expiryTo range filter
+    await db.insert(inventoryItems).values([
+      {
+        householdId: householdAId,
+        name: `RangeIn-${suffix}`,
+        quantity: "1.000",
+        unit: "pcs",
+        expiryDate: "2027-03-15",
+      },
+      {
+        householdId: householdAId,
+        name: `RangeOut-${suffix}`,
+        quantity: "1.000",
+        unit: "pcs",
+        expiryDate: "2027-04-02",
+      },
+    ]);
+
+    const marchOnly = await inventoryService.list(householdAId, userId, {
+      page: 1,
+      pageSize: 20,
+      expiryFrom: "2027-03-01",
+      expiryTo: "2027-03-31",
+      sortBy: "expiryDate",
+      sortDir: "asc",
+    });
+    expect(marchOnly.items.map((i) => i.name)).toEqual([`RangeIn-${suffix}`]);
+
+    // CW-22: case-insensitive category uniqueness
+    await db.insert(categories).values({
+      householdId: householdAId,
+      name: `Dairy-${suffix}`,
+    });
+    await expect(
+      (async () => {
+        await db.insert(categories).values({
+          householdId: householdAId,
+          name: `dairy-${suffix}`,
+        });
+      })()
+    ).rejects.toThrow();
+
+    // recoverStuckJobs: job stuck in 'processing' past lock timeout resets to 'pending'
+    const staleLock = new Date(Date.now() - 10 * 60 * 1000);
+    const [stuck] = await db
+      .insert(notificationJobs)
+      .values({
+        householdId: householdAId,
+        jobType: "deliver:expired",
+        status: "processing",
+        scheduledAt: staleLock,
+        lockedAt: staleLock,
+        lockedBy: "dead-worker",
+        attempts: 1,
+        maxAttempts: 5,
+      })
+      .returning();
+
+    const recoveredCount = await recoverStuckJobs();
+    expect(recoveredCount).toBeGreaterThanOrEqual(1);
+
+    const [reloadedJob] = await db
+      .select()
+      .from(notificationJobs)
+      .where(eq(notificationJobs.id, stuck!.id))
+      .limit(1);
+    expect(reloadedJob?.status).toBe("pending");
+    expect(reloadedJob?.lockedAt).toBeNull();
+    expect(reloadedJob?.lockedBy).toBeNull();
   });
 });

@@ -46,13 +46,19 @@ export function CalendarPage() {
     setLoading(true);
     setError(null);
     try {
+      const y = cursor.getFullYear();
+      const m = cursor.getMonth();
+      const lastDay = new Date(y, m + 1, 0).getDate();
+      const expiryFrom = `${y}-${String(m + 1).padStart(2, "0")}-01`;
+      const expiryTo = `${y}-${String(m + 1).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+
       const collected: InventoryItemDTO[] = [];
       let currentPage = 1;
       let totalPages = 1;
 
       do {
         const res = await apiRequest<InventoryItemDTO[], PaginationMeta>(
-          `/api/households/${activeHousehold.id}/inventory?page=${currentPage}&pageSize=100`
+          `/api/households/${activeHousehold.id}/inventory?expiryFrom=${expiryFrom}&expiryTo=${expiryTo}&page=${currentPage}&pageSize=100`
         );
         collected.push(...res.data);
         totalPages = res.meta?.totalPages ?? 1;
@@ -70,7 +76,7 @@ export function CalendarPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeHousehold]);
+  }, [activeHousehold, cursor]);
 
   useEffect(() => {
     void load();
