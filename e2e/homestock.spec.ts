@@ -175,7 +175,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
 
       // Owner A invites Member B
       const memberEmail = `member-a-${id}@homestock.local`;
-      await ownerPage.getByRole("link", { name: "Members" }).click();
+      await ownerPage.getByRole("link", { name: "Members", exact: true }).click();
       await ownerPage.getByLabel("Email address").fill(memberEmail);
       await ownerPage.getByRole("button", { name: "Send invite" }).click();
       const tokenAlert = ownerPage.getByRole("alert");
@@ -241,7 +241,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       expect(replayStatus).toBe(409);
 
       // RBAC UI & backend check: Member B has no Invite form and receives 403 on admin endpoints
-      await memberPage.getByRole("link", { name: "Members" }).click();
+      await memberPage.getByRole("link", { name: "Members", exact: true }).click();
       await expect(memberPage.getByText("Invite Member")).toHaveCount(0);
       const memberForbiddenStatus = await memberPage.evaluate(async (hhId) => {
         const res = await fetch(`/api/households/${hhId}/audit-logs`, {
