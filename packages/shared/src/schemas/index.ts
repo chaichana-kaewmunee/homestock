@@ -128,18 +128,21 @@ export const createCategorySchema = z.object({
 
 export const updateCategorySchema = createCategorySchema.partial();
 
-// Inventory
+// Inventory (NUMERIC(12, 3) supports 0.001..999999999)
+export const MIN_QUANTITY = 0.001;
+export const MAX_QUANTITY = 999_999_999;
+
 const positiveQuantitySchema = z
   .number()
   .finite()
-  .positive("Quantity must be greater than 0")
-  .max(999999999);
+  .min(MIN_QUANTITY, "Quantity must be at least 0.001")
+  .max(MAX_QUANTITY, "Quantity exceeds maximum allowed value");
 
 const nonNegativeThresholdSchema = z
   .number()
   .finite()
   .min(0, "Low stock threshold cannot be negative")
-  .max(999999999);
+  .max(MAX_QUANTITY);
 
 export const createInventoryItemSchema = z
   .object({
@@ -190,18 +193,45 @@ export const updateInventoryItemSchema = z
     }
   );
 
-export const adjustInventoryQuantitySchema = z.object({
-  movementType: z
-    .enum(MOVEMENT_TYPES)
-    .refine((t) => t !== "initial_stock", "initial_stock can only be used on creation"),
-  quantityChange: z
-    .number()
-    .finite()
-    .min(-999999999)
-    .max(999999999)
-    .refine((val) => val !== 0, "quantityChange must not be 0"),
-  reason: z.string().trim().max(500).nullable().optional(),
-});
+export const adjustInventoryQuantitySchema = z
+  .object({
+    movementType: z
+      .enum(MOVEMENT_TYPES)
+      .refine(
+        (t) => t !== "initial_stock",
+        "initial_stock can only be used on creation"
+      ),
+    quantityChange: z
+      .number()
+      .finite()
+      .min(-MAX_QUANTITY)
+      .max(MAX_QUANTITY)
+      .refine(
+        (val) => Math.abs(val) >= MIN_QUANTITY,
+        "quantityChange magnitude must be at least 0.001"
+      ),
+    reason: z.string().trim().max(500).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.movementType === "increase" && data.quantityChange <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["quantityChange"],
+        message: "increase movementType requires a positive quantityChange",
+      });
+    }
+    if (
+      (data.movementType === "decrease" ||
+        data.movementType === "consumption") &&
+      data.quantityChange >= 0
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["quantityChange"],
+        message: `${data.movementType} movementType requires a negative quantityChange`,
+      });
+    }
+  });
 
 export const consumeInventoryQuantitySchema = z.object({
   quantity: positiveQuantitySchema,
@@ -236,14 +266,24 @@ export const updateNotificationPreferencesSchema = z.object({
 export const createShoppingItemSchema = z.object({
   name: z.string().trim().min(1).max(160),
   inventoryItemId: uuidSchema.nullable().optional(),
-  quantity: z.number().finite().positive().max(999999999).default(1),
+  quantity: z
+    .number()
+    .finite()
+    .min(MIN_QUANTITY, "Quantity must be at least 0.001")
+    .max(MAX_QUANTITY)
+    .default(1),
   unit: z.string().trim().min(1).max(40).default("pcs"),
   notes: z.string().trim().max(500).nullable().optional(),
 });
 
 export const updateShoppingItemSchema = z.object({
   name: z.string().trim().min(1).max(160).optional(),
-  quantity: z.number().finite().positive().max(999999999).optional(),
+  quantity: z
+    .number()
+    .finite()
+    .min(MIN_QUANTITY, "Quantity must be at least 0.001")
+    .max(MAX_QUANTITY)
+    .optional(),
   unit: z.string().trim().min(1).max(40).optional(),
   status: z.enum(SHOPPING_ITEM_STATUSES).optional(),
   notes: z.string().trim().max(500).nullable().optional(),

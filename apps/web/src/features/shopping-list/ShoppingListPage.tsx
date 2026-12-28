@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Pencil, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Check, Link2, Pencil, Trash2 } from "lucide-react";
 import type { ShoppingItemDTO, ShoppingItemStatus } from "@homestock/shared";
 import {
   Alert,
   Button,
   Card,
+  ConfirmDialog,
   EmptyState,
   Input,
   Modal,
@@ -31,6 +33,8 @@ export function ShoppingListPage() {
   const [editUnit, setEditUnit] = useState("pcs");
   const [editNotes, setEditNotes] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ShoppingItemDTO | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -157,14 +161,16 @@ export function ShoppingListPage() {
     }
   };
 
-  const remove = async (id: string) => {
-    if (!activeHousehold) return;
+  const confirmRemove = async () => {
+    if (!activeHousehold || !deleteTarget) return;
+    setDeleting(true);
     setError(null);
     try {
       await apiRequest(
-        `/api/households/${activeHousehold.id}/shopping-list/${id}`,
+        `/api/households/${activeHousehold.id}/shopping-list/${deleteTarget.id}`,
         { method: "DELETE" }
       );
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       setError(
@@ -172,6 +178,9 @@ export function ShoppingListPage() {
           ? err.message
           : "Unable to remove item."
       );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -303,6 +312,15 @@ export function ShoppingListPage() {
                       {item.quantity} {item.unit}
                     </span>
                   </div>
+                  {item.inventoryItemId && item.inventoryItemName && (
+                    <Link
+                      to={`/inventory/${item.inventoryItemId}`}
+                      className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-brand-700 hover:underline"
+                    >
+                      <Link2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Linked: {item.inventoryItemName}</span>
+                    </Link>
+                  )}
                   {item.notes && (
                     <p className="text-xs text-stone-500 mt-0.5">{item.notes}</p>
                   )}
@@ -321,7 +339,7 @@ export function ShoppingListPage() {
                   variant="ghost"
                   size="sm"
                   aria-label={`Delete ${item.name}`}
-                  onClick={() => void remove(item.id)}
+                  onClick={() => setDeleteTarget(item)}
                 >
                   <Trash2 className="h-4 w-4 text-rose-600" />
                 </Button>
@@ -380,6 +398,17 @@ export function ShoppingListPage() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Remove "${deleteTarget?.name ?? ""}"?`}
+        description="This item will be removed from your household shopping list."
+        confirmLabel="Remove item"
+        variant="danger"
+        loading={deleting}
+        onConfirm={confirmRemove}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

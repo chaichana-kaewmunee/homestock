@@ -29,16 +29,15 @@ export function assertCsrfOrigin(request: Request): void {
     return;
   }
 
-  // In production, state-changing requests missing Origin must carry the custom CSRF header
-  if (config.isProduction) {
-    const xRequestedWith = request.headers.get("x-requested-with");
-    if (xRequestedWith !== "XMLHttpRequest") {
-      throw new AppError(
-        "CSRF_VALIDATION_FAILED",
-        "Missing Origin or CSRF verification header",
-        403
-      );
-    }
+  // State-changing requests missing Origin must carry the custom CSRF header
+  // consistently across development, test, staging, and production (DEF-11).
+  const xRequestedWith = request.headers.get("x-requested-with");
+  if (xRequestedWith !== "XMLHttpRequest") {
+    throw new AppError(
+      "CSRF_VALIDATION_FAILED",
+      "Missing Origin or CSRF verification header",
+      403
+    );
   }
 }
 

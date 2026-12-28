@@ -11,7 +11,10 @@ import {
 } from "../../src/security/crypto";
 import { SlidingWindowRateLimiter } from "../../src/security/rate-limiter";
 import { HouseholdWsHub } from "../../src/websocket/hub";
-import { buildNotificationIdempotencyKey } from "../../src/workers/notification-worker";
+import {
+  buildNotificationIdempotencyKey,
+  resolveExpiringSoonMilestones,
+} from "../../src/workers/notification-worker";
 
 describe("RBAC Permission Matrix", () => {
   it("enforces owner, admin, and member permissions", () => {
@@ -82,12 +85,26 @@ describe("Rate limiter & Notification idempotency", () => {
     expect(limiter.check("ip:2", 2, 60).allowed).toBe(true);
   });
 
-  it("generates deterministic idempotency keys", () => {
-    const k1 = buildNotificationIdempotencyKey("h1", "i1", "expiring_soon", "2026-06-15", "offset-3");
-    const k2 = buildNotificationIdempotencyKey("h1", "i1", "expiring_soon", "2026-06-15", "offset-3");
-    const k3 = buildNotificationIdempotencyKey("h1", "i1", "expired", "2026-06-15", "2026-06-14");
+  it("DEF-09: caps in-memory bucket count with FIFO eviction under unexpired unique-key flood", () => {
+    const limiter = new SlidingWindowRateLimiter(50);
+    for (let i = 0; i < 200; i += 1) {
+      expect(limiter.check(`email:user${i}@example.com`, 5, 60).allowed).toBe(true);
+    }
+    expect(limiter.getBucketCount()).toBeLessThanOrEqual(50);
+  });
+
+  it("DEF-04: generates deterministic milestone/expiry idempotency keys and deduplicates overlapping milestones", () => {
+    const k1 = buildNotificationIdempotencyKey("h1", "i1", "expiring_soon", "milestone:3:2026-06-18");
+    const k2 = buildNotificationIdempotencyKey("h1", "i1", "expiring_soon", "milestone:3:2026-06-18");
+    const k3 = buildNotificationIdempotencyKey("h1", "i1", "expired", "exp:2026-06-14");
     expect(k1).toBe(k2);
     expect(k1).not.toBe(k3);
+
+    expect(resolveExpiringSoonMilestones(14)).toEqual([0, 1, 3, 7, 14]);
+    expect(resolveExpiringSoonMilestones(7)).toEqual([0, 1, 3, 7]);
+    expect(resolveExpiringSoonMilestones(5)).toEqual([0, 1, 3, 5]);
+    expect(resolveExpiringSoonMilestones(3)).toEqual([0, 1, 3]);
+    expect(resolveExpiringSoonMilestones(0)).toEqual([0]);
   });
 });
 

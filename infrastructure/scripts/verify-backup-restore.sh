@@ -36,9 +36,17 @@ echo "5) Comparing table counts & row counts..."
 TABLES=(
   users sessions households household_members invitations
   categories inventory_items inventory_movements
-  notifications notification_preferences notification_jobs
+  notifications notification_reads notification_preferences notification_jobs
   shopping_list_items audit_logs
 )
+
+src_table_total=$(psql "$SOURCE_DB_URL" -t -A -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")
+dst_table_total=$(psql "$RESTORE_DB_URL" -t -A -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")
+echo "   public table count: source=${src_table_total} restored=${dst_table_total}"
+if [ "$src_table_total" != "$dst_table_total" ]; then
+  echo "ERROR: Public table count mismatch!" >&2
+  exit 1
+fi
 
 for tbl in "${TABLES[@]}"; do
   src_count=$(psql "$SOURCE_DB_URL" -t -A -c "SELECT count(*) FROM public.\"${tbl}\";")

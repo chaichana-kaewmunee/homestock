@@ -14,6 +14,8 @@ import {
 import {
   calculateExpiryStatus,
   getLocalDateString,
+  MAX_QUANTITY,
+  MIN_QUANTITY,
   roundQuantity,
   type ExpiryStatus,
   type InventoryItemDTO,
@@ -290,6 +292,13 @@ export const inventoryService = {
       "inventory:create"
     );
 
+    const initialQty = roundQuantity(input.quantity);
+    if (initialQty < MIN_QUANTITY || initialQty > MAX_QUANTITY) {
+      throw AppError.validation(
+        `Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`
+      );
+    }
+
     try {
       const created = await db.transaction(async (tx) => {
         const [item] = await tx
@@ -299,7 +308,7 @@ export const inventoryService = {
             categoryId: input.categoryId ?? null,
             name: input.name.trim(),
             location: input.location.trim(),
-            quantity: toNumericString(input.quantity),
+            quantity: toNumericString(initialQty),
             unit: input.unit.trim(),
             lowStockThreshold: toNumericString(input.lowStockThreshold),
             purchaseDate: input.purchaseDate ?? null,
@@ -317,8 +326,8 @@ export const inventoryService = {
           actorUserId: userId,
           movementType: "initial_stock",
           quantityBefore: "0.000",
-          quantityChange: toNumericString(input.quantity),
-          quantityAfter: toNumericString(input.quantity),
+          quantityChange: toNumericString(initialQty),
+          quantityAfter: toNumericString(initialQty),
           reason: "Initial stock created",
         });
 
@@ -346,6 +355,9 @@ export const inventoryService = {
       if (isPgErrorCode(err, "23503")) {
         throw AppError.validation("Selected category does not belong to this household");
       }
+      if (isPgErrorCode(err, "23514") || isPgErrorCode(err, "22003")) {
+        throw AppError.validation("Invalid inventory item field values");
+      }
       throw err;
     }
   },
@@ -372,58 +384,68 @@ export const inventoryService = {
       "inventory:update"
     );
 
-    const [existing] = await db
-      .select()
-      .from(inventoryItems)
-      .where(
-        and(
-          eq(inventoryItems.id, itemId),
-          eq(inventoryItems.householdId, householdId)
-        )
-      )
-      .limit(1);
-
-    if (!existing) throw AppError.notFound("Inventory item not found");
-
-    const effectivePurchaseDate =
-      input.purchaseDate !== undefined ? input.purchaseDate : existing.purchaseDate;
-    const effectiveExpiryDate =
-      input.expiryDate !== undefined ? input.expiryDate : existing.expiryDate;
-
-    if (
-      effectivePurchaseDate &&
-      effectiveExpiryDate &&
-      effectivePurchaseDate > effectiveExpiryDate
-    ) {
-      throw AppError.validation("purchaseDate must not be after expiryDate");
-    }
-
     try {
-      await db
-        .update(inventoryItems)
-        .set({
-          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-          ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
-          ...(input.location !== undefined
-            ? { location: input.location.trim() }
-            : {}),
-          ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
-          ...(input.lowStockThreshold !== undefined
-            ? { lowStockThreshold: toNumericString(input.lowStockThreshold) }
-            : {}),
-          ...(input.purchaseDate !== undefined
-            ? { purchaseDate: input.purchaseDate }
-            : {}),
-          ...(input.expiryDate !== undefined ? { expiryDate: input.expiryDate } : {}),
-          ...(input.notes !== undefined ? { notes: input.notes } : {}),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(inventoryItems.id, itemId),
-            eq(inventoryItems.householdId, householdId)
+      await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.id, itemId),
+              eq(inventoryItems.householdId, householdId),
+              isNull(inventoryItems.archivedAt)
+            )
           )
-        );
+          .for("update")
+          .limit(1);
+
+        if (!existing) throw AppError.notFound("Active inventory item not found");
+
+        const effectivePurchaseDate =
+          input.purchaseDate !== undefined
+            ? input.purchaseDate
+            : existing.purchaseDate;
+        const effectiveExpiryDate =
+          input.expiryDate !== undefined ? input.expiryDate : existing.expiryDate;
+
+        if (
+          effectivePurchaseDate &&
+          effectiveExpiryDate &&
+          effectivePurchaseDate > effectiveExpiryDate
+        ) {
+          throw AppError.validation("purchaseDate must not be after expiryDate");
+        }
+
+        await tx
+          .update(inventoryItems)
+          .set({
+            ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+            ...(input.categoryId !== undefined
+              ? { categoryId: input.categoryId }
+              : {}),
+            ...(input.location !== undefined
+              ? { location: input.location.trim() }
+              : {}),
+            ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
+            ...(input.lowStockThreshold !== undefined
+              ? { lowStockThreshold: toNumericString(input.lowStockThreshold) }
+              : {}),
+            ...(input.purchaseDate !== undefined
+              ? { purchaseDate: input.purchaseDate }
+              : {}),
+            ...(input.expiryDate !== undefined
+              ? { expiryDate: input.expiryDate }
+              : {}),
+            ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(inventoryItems.id, itemId),
+              eq(inventoryItems.householdId, householdId)
+            )
+          );
+      });
 
       await auditLogService.record({
         householdId,
@@ -442,6 +464,9 @@ export const inventoryService = {
     } catch (err: unknown) {
       if (isPgErrorCode(err, "23503")) {
         throw AppError.validation("Selected category does not belong to this household");
+      }
+      if (isPgErrorCode(err, "23514") || isPgErrorCode(err, "22003")) {
+        throw AppError.validation("Invalid inventory item update constraints");
       }
       throw err;
     }
@@ -465,8 +490,20 @@ export const inventoryService = {
     );
 
     const change = roundQuantity(input.quantityChange);
-    if (change === 0) {
-      throw AppError.validation("quantityChange must not be 0");
+    if (Math.abs(change) < MIN_QUANTITY) {
+      throw AppError.validation("quantityChange magnitude must be at least 0.001");
+    }
+    if (input.movementType === "increase" && change <= 0) {
+      throw AppError.validation("increase movementType requires a positive quantityChange");
+    }
+    if (
+      (input.movementType === "decrease" ||
+        input.movementType === "consumption") &&
+      change >= 0
+    ) {
+      throw AppError.validation(
+        `${input.movementType} movementType requires a negative quantityChange`
+      );
     }
 
     const result = await db.transaction(async (tx) => {
@@ -496,6 +533,11 @@ export const inventoryService = {
           "INSUFFICIENT_QUANTITY",
           `Cannot reduce quantity below 0 (current: ${before}, change: ${change})`,
           409
+        );
+      }
+      if (after > MAX_QUANTITY) {
+        throw AppError.validation(
+          `Resulting quantity exceeds maximum allowed limit (${MAX_QUANTITY})`
         );
       }
 

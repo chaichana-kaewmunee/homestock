@@ -16,7 +16,7 @@ import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function NotificationsPage() {
-  const { activeHousehold, lastWsEvent } = useApp();
+  const { activeHousehold, lastWsEvent, notifyReadStateChanged } = useApp();
   const [items, setItems] = useState<NotificationDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
@@ -73,6 +73,7 @@ export function NotificationsPage() {
         `/api/households/${activeHousehold.id}/notifications/${id}/read`,
         { method: "POST" }
       );
+      notifyReadStateChanged();
       await load();
     } catch (err) {
       setError(
@@ -91,6 +92,7 @@ export function NotificationsPage() {
         `/api/households/${activeHousehold.id}/notifications/read-all`,
         { method: "POST" }
       );
+      notifyReadStateChanged();
       await load();
     } catch (err) {
       setError(

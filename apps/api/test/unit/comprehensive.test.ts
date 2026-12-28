@@ -86,6 +86,9 @@ describe("Authentication unit tests", () => {
     expect(parseSessionCookie(raw)).toBe("tok_abc+123=");
     expect(parseSessionCookie("other=1")).toBeNull();
     expect(parseSessionCookie(null)).toBeNull();
+    // DEF-03: malformed percent-encoding must return null instead of throwing URIError
+    expect(parseSessionCookie("homestock_session=%E0%A4%A")).toBeNull();
+    expect(parseSessionCookie("homestock_session=%")).toBeNull();
 
     const clear = buildClearSessionCookie();
     expect(clear).toContain("Max-Age=0");
@@ -192,6 +195,37 @@ describe("Inventory & Date/Timezone edge cases", () => {
         reason: "Used for dinner",
       }).success
     ).toBe(true);
+    // DEF-05 & DEF-06: sub-milligram changes and mismatched movementType signs are rejected
+    expect(
+      adjustInventoryQuantitySchema.safeParse({
+        movementType: "adjustment",
+        quantityChange: 0.0004,
+      }).success
+    ).toBe(false);
+    expect(
+      adjustInventoryQuantitySchema.safeParse({
+        movementType: "increase",
+        quantityChange: -5,
+      }).success
+    ).toBe(false);
+    expect(
+      adjustInventoryQuantitySchema.safeParse({
+        movementType: "decrease",
+        quantityChange: 5,
+      }).success
+    ).toBe(false);
+    expect(
+      adjustInventoryQuantitySchema.safeParse({
+        movementType: "consumption",
+        quantityChange: 1,
+      }).success
+    ).toBe(false);
+    expect(
+      adjustInventoryQuantitySchema.safeParse({
+        movementType: "correction",
+        quantityChange: -1.25,
+      }).success
+    ).toBe(true);
   });
 
   it("validates updateInventoryItemSchema date order", () => {
@@ -248,6 +282,20 @@ describe("Shopping list & Notification preferences validation", () => {
     ).toBe(true);
     expect(
       createShoppingItemSchema.safeParse({ name: "Milk", quantity: 0 }).success
+    ).toBe(false);
+    // DEF-05: rejects sub-milligram quantities (< 0.001) that would round to 0.000 in NUMERIC(12,3)
+    expect(
+      createShoppingItemSchema.safeParse({ name: "Salt", quantity: 0.0004 }).success
+    ).toBe(false);
+    expect(
+      updateShoppingItemSchema.safeParse({ quantity: 0.0004 }).success
+    ).toBe(false);
+    expect(
+      createInventoryItemSchema.safeParse({
+        name: "Spice",
+        quantity: 0.0004,
+        unit: "kg",
+      }).success
     ).toBe(false);
     expect(
       updateShoppingItemSchema.safeParse({ status: "invalid" }).success

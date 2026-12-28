@@ -37,6 +37,24 @@ export function InventoryListPage() {
   const [lowStockOnly, setLowStockOnly] = useState(
     searchParams.get("lowStockOnly") === "true"
   );
+
+  // Sync URL query params -> filter state on external navigation (DEF-12)
+  useEffect(() => {
+    const urlExpiry = searchParams.get("expiryStatus") ?? "";
+    const urlLowStock = searchParams.get("lowStockOnly") === "true";
+    setExpiryStatus((prev) => (prev === urlExpiry ? prev : urlExpiry));
+    setLowStockOnly((prev) => (prev === urlLowStock ? prev : urlLowStock));
+  }, [searchParams]);
+
+  const updateUrlFilters = useCallback(
+    (nextExpiry: string, nextLowStock: boolean) => {
+      const nextParams = new URLSearchParams();
+      if (nextExpiry) nextParams.set("expiryStatus", nextExpiry);
+      if (nextLowStock) nextParams.set("lowStockOnly", "true");
+      setSearchParams(nextParams, { replace: true });
+    },
+    [setSearchParams]
+  );
   const [includeArchived, setIncludeArchived] = useState(false);
   const [sortBy, setSortBy] = useState("expiryDate");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -220,8 +238,10 @@ export function InventoryListPage() {
             aria-label="Filter by expiry status"
             value={expiryStatus}
             onChange={(e) => {
+              const next = e.target.value;
               setPage(1);
-              setExpiryStatus(e.target.value);
+              setExpiryStatus(next);
+              updateUrlFilters(next, lowStockOnly);
             }}
           >
             <option value="">All expiry statuses</option>
@@ -264,8 +284,10 @@ export function InventoryListPage() {
                 type="checkbox"
                 checked={lowStockOnly}
                 onChange={(e) => {
+                  const next = e.target.checked;
                   setPage(1);
-                  setLowStockOnly(e.target.checked);
+                  setLowStockOnly(next);
+                  updateUrlFilters(expiryStatus, next);
                 }}
                 className="h-4 w-4 rounded border-stone-300 text-brand-600"
               />

@@ -302,6 +302,8 @@ export const notifications = pgTable(
     title: varchar("title", { length: 160 }).notNull(),
     message: text("message").notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
+    // Deprecated legacy columns retained for expand-and-contract rollback compatibility;
+    // per-user read state is tracked in `notification_reads` (0001_brainy_malice).
     isRead: boolean("is_read").notNull().default(false),
     readAt: timestamp("read_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -317,10 +319,6 @@ export const notifications = pgTable(
     index("notifications_household_created_idx").on(
       table.householdId,
       table.createdAt
-    ),
-    index("notifications_household_unread_idx").on(
-      table.householdId,
-      table.isRead
     ),
   ]
 );

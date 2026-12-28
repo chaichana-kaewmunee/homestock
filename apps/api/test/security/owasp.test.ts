@@ -18,6 +18,7 @@ import {
 } from "../../src/middleware/auth";
 import { assertCsrfOrigin, validateOrigin } from "../../src/security/csrf";
 import { redactSecrets } from "../../src/security/crypto";
+import { distributedRateLimiter } from "../../src/security/rate-limiter";
 import { HouseholdWsHub } from "../../src/websocket/hub";
 
 const ALL_ACTIONS: PermissionAction[] = [
@@ -413,5 +414,64 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(backupScript).toContain("trap cleanup EXIT");
     expect(backupScript).toContain("BACKUP_ALLOW_UNENCRYPTED");
     expect(backupScript).toContain("ENC_DUMP");
+  });
+
+  it("DEF-02 & DEF-10: /health and /ready sanitize internal details, enforce probe rate limiting, and CI/backup/k6 configs are complete", async () => {
+    distributedRateLimiter.resetLocal();
+    const app = createApp();
+
+    const healthRes = await app.handle(new Request("http://localhost:3001/health"));
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as {
+      data: Record<string, unknown>;
+    };
+    expect(healthJson.data).toEqual({ status: "ok" });
+    expect("uptime" in healthJson.data).toBe(false);
+
+    const readyRes = await app.handle(new Request("http://localhost:3001/ready"));
+    if (readyRes.status === 200) {
+      const readyJson = (await readyRes.json()) as {
+        data: Record<string, unknown>;
+      };
+      expect(["ready", "degraded"]).toContain(String(readyJson.data.status));
+      expect("database" in readyJson.data).toBe(false);
+      expect("redis" in readyJson.data).toBe(false);
+      expect("worker" in readyJson.data).toBe(false);
+    }
+
+    // Probe rate limiting eventually returns 429 for excessive external polling
+    let saw429 = false;
+    for (let i = 0; i < 300; i += 1) {
+      const r = await app.handle(new Request("http://localhost:3001/health"));
+      if (r.status === 429) {
+        saw429 = true;
+        break;
+      }
+    }
+    expect(saw429).toBe(true);
+    distributedRateLimiter.resetLocal();
+
+    const nginxText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/nginx.prod.conf`
+    ).text();
+    expect(nginxText).toContain("limit_req_zone");
+    expect(nginxText).toContain("location = /ready");
+    expect(nginxText).toContain("proxy_pass http://api:3001/ready;");
+
+    const verifyBackupText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/scripts/verify-backup-restore.sh`
+    ).text();
+    expect(verifyBackupText).toContain("notification_reads");
+
+    const k6Text = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/scripts/k6-load-test.js`
+    ).text();
+    expect(k6Text).toContain("Cookie: data.sessionCookie");
+
+    const ciText = await Bun.file(
+      `${import.meta.dir}/../../../../.github/workflows/ci.yml`
+    ).text();
+    expect(ciText).toContain("homestock-ci-redis");
+    expect(ciText).toContain("REDIS_URL:");
   });
 });

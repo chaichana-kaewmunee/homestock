@@ -23,7 +23,8 @@ import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function MembersPage() {
-  const { activeHousehold, user } = useApp();
+  const { activeHousehold, user, refreshHouseholds, lastWsEvent } = useApp();
+  const navigate = useNavigate();
   const [members, setMembers] = useState<HouseholdMemberDTO[]>([]);
   const [invitations, setInvitations] = useState<InvitationDTO[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
@@ -45,15 +46,20 @@ export function MembersPage() {
   const canManage = actorRole === "owner" || actorRole === "admin";
   const isOwner = actorRole === "owner";
 
+  const ownerCount = members.filter((m) => m.role === "owner").length;
+
   const canModifyTarget = (target: HouseholdMemberDTO): boolean => {
     if (!canManage) return false;
-    if (target.userId === user?.id && members.filter((m) => m.role === "owner").length <= 1) {
+    if (target.userId === user?.id && ownerCount <= 1) {
       return false;
     }
     if (isOwner) return true;
     // Admins cannot modify or remove owners
     return target.role !== "owner";
   };
+
+  const canSelfLeave = (target: HouseholdMemberDTO): boolean =>
+    target.userId === user?.id && !(target.role === "owner" && ownerCount <= 1);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
@@ -93,6 +99,16 @@ export function MembersPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (
+      lastWsEvent &&
+      lastWsEvent.householdId === activeHousehold?.id &&
+      lastWsEvent.event === "household.member.updated"
+    ) {
+      void load();
+    }
+  }, [lastWsEvent, activeHousehold?.id, load]);
+
   const handleRoleChange = async (
     member: HouseholdMemberDTO,
     newRole: HouseholdRole
@@ -121,6 +137,7 @@ export function MembersPage() {
 
   const handleRemoveMember = async () => {
     if (!activeHousehold || !memberToRemove) return;
+    const leavingSelf = memberToRemove.userId === user?.id;
     setRemoving(true);
     setError(null);
     setFeedback(null);
@@ -129,8 +146,13 @@ export function MembersPage() {
         `/api/households/${activeHousehold.id}/members/${memberToRemove.userId}`,
         { method: "DELETE" }
       );
-      setFeedback(`Removed ${memberToRemove.name} from the household.`);
       setMemberToRemove(null);
+      if (leavingSelf) {
+        await refreshHouseholds();
+        navigate("/households");
+        return;
+      }
+      setFeedback(`Removed ${memberToRemove.name} from the household.`);
       await load();
     } catch (err) {
       setError(
@@ -251,7 +273,7 @@ export function MembersPage() {
                       {m.role}
                     </span>
                   )}
-                  {manageable && (
+                  {manageable ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -260,6 +282,17 @@ export function MembersPage() {
                     >
                       <Trash2 className="h-4 w-4 text-rose-600" />
                     </Button>
+                  ) : (
+                    canSelfLeave(m) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-label="Leave household"
+                        onClick={() => setMemberToRemove(m)}
+                      >
+                        Leave
+                      </Button>
+                    )
                   )}
                 </div>
               </div>
@@ -398,9 +431,21 @@ export function MembersPage() {
 
       <ConfirmDialog
         open={Boolean(memberToRemove)}
-        title={`Remove "${memberToRemove?.name ?? ""}"?`}
-        description="They will lose access to this household immediately and be disconnected from real-time updates."
-        confirmLabel="Remove member"
+        title={
+          memberToRemove?.userId === user?.id
+            ? `Leave "${activeHousehold?.name ?? "household"}"?`
+            : `Remove "${memberToRemove?.name ?? ""}"?`
+        }
+        description={
+          memberToRemove?.userId === user?.id
+            ? "You will lose access to this household immediately until invited again."
+            : "They will lose access to this household immediately and be disconnected from real-time updates."
+        }
+        confirmLabel={
+          memberToRemove?.userId === user?.id
+            ? "Leave household"
+            : "Remove member"
+        }
         variant="danger"
         loading={removing}
         onConfirm={handleRemoveMember}

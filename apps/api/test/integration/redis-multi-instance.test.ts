@@ -161,4 +161,26 @@ describe.skipIf(!redisAvailable)("Redis Multi-Instance Scaling", () => {
     expect(userAOnB.length).toBe(1);
     expect(userBOnB.length).toBe(0);
   });
+
+  it("DR-04: delivers final removal event atomically before remote unsubscribe on the same Redis control channel", async () => {
+    const receivedRemoved: string[] = [];
+    hubB.register({
+      id: "b-removed",
+      userId: "removed-user",
+      subscribedHouseholds: new Set(),
+      send: (d) => receivedRemoved.push(d),
+      close: () => {},
+    });
+    hubB.subscribe("b-removed", "hh-dr04");
+
+    hubA.unsubscribeUserFromHousehold("removed-user", "hh-dr04", {
+      event: "household.member.updated",
+      payload: { userId: "removed-user", removed: true },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(receivedRemoved.length).toBe(1);
+    expect(JSON.parse(receivedRemoved[0]!).payload.removed).toBe(true);
+    expect(hubB.getSubscriberCount("hh-dr04")).toBe(0);
+  });
 });

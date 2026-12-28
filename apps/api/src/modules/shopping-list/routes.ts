@@ -1,13 +1,15 @@
 import { Elysia } from "elysia";
 import {
   createShoppingItemSchema,
+  MAX_PAGE_SIZE,
+  paginationQuerySchema,
   SHOPPING_ITEM_STATUSES,
   updateShoppingItemSchema,
   uuidSchema,
   type ShoppingItemStatus,
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
-import { ok } from "../../lib/response";
+import { ok, okPaged } from "../../lib/response";
 import { requireAuth } from "../../middleware/auth";
 import { shoppingListService } from "./service";
 
@@ -24,7 +26,8 @@ export const shoppingListRoutes = new Elysia({
   .get("/", async ({ params, query, request }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
-    const rawStatus = (query as Record<string, unknown>).status;
+    const q = query as Record<string, unknown>;
+    const rawStatus = q.status;
     let status: ShoppingItemStatus | undefined;
     if (typeof rawStatus === "string" && rawStatus.length > 0) {
       if (!SHOPPING_ITEM_STATUSES.includes(rawStatus as ShoppingItemStatus)) {
@@ -32,12 +35,22 @@ export const shoppingListRoutes = new Elysia({
       }
       status = rawStatus as ShoppingItemStatus;
     }
-    const items = await shoppingListService.list(
+    const parsedPage = paginationQuerySchema.safeParse({
+      page: q.page ?? 1,
+      pageSize: q.pageSize ?? MAX_PAGE_SIZE,
+    });
+    if (!parsedPage.success) {
+      throw AppError.validation("Invalid pagination parameters");
+    }
+    const { page, pageSize } = parsedPage.data;
+    const result = await shoppingListService.list(
       householdId,
       auth.user.id,
-      status
+      status,
+      page,
+      pageSize
     );
-    return ok(items);
+    return okPaged(result.items, page, pageSize, result.total);
   })
   .post("/", async ({ params, body, request, set }) => {
     const auth = await requireAuth(request);

@@ -19,6 +19,8 @@ async function connectRedisOnce(redisUrl: string): Promise<boolean> {
     logger.info("Redis multi-instance adapters connected");
     return true;
   } catch (err: unknown) {
+    await wsHub.detachRedis().catch(() => {});
+    await distributedRateLimiter.close().catch(() => {});
     logger.warn("Redis connection attempt failed", {
       error: err instanceof Error ? err.message : String(err),
     });

@@ -2,23 +2,41 @@ import { Elysia } from "elysia";
 import {
   acceptInvitationSchema,
   createInvitationSchema,
+  paginationQuerySchema,
   uuidSchema,
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
-import { ok } from "../../lib/response";
+import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
 import { invitationService } from "./service";
 
 export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
-  .get("/api/households/:householdId/invitations", async ({ params, request }) => {
-    const auth = await requireAuth(request);
-    const parsedId = uuidSchema.safeParse(params.householdId);
-    if (!parsedId.success) {
-      throw AppError.validation("Invalid householdId");
+  .get(
+    "/api/households/:householdId/invitations",
+    async ({ params, query, request }) => {
+      const auth = await requireAuth(request);
+      const parsedId = uuidSchema.safeParse(params.householdId);
+      if (!parsedId.success) {
+        throw AppError.validation("Invalid householdId");
+      }
+      const q = query as Record<string, unknown>;
+      const parsedPage = paginationQuerySchema.safeParse({
+        page: q.page ?? 1,
+        pageSize: q.pageSize ?? 50,
+      });
+      if (!parsedPage.success) {
+        throw AppError.validation("Invalid pagination parameters");
+      }
+      const { page, pageSize } = parsedPage.data;
+      const result = await invitationService.list(
+        parsedId.data,
+        auth.user.id,
+        page,
+        pageSize
+      );
+      return okPaged(result.items, page, pageSize, result.total);
     }
-    const items = await invitationService.list(parsedId.data, auth.user.id);
-    return ok(items);
-  })
+  )
   .post(
     "/api/households/:householdId/invitations",
     async ({ params, body, request, set, server }) => {

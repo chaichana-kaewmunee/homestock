@@ -53,6 +53,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     selectHousehold,
     wsStatus,
     lastWsEvent,
+    notificationsRevision,
     logout,
   } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -60,6 +61,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
 
   useEffect(() => {
+    void notificationsRevision;
     if (!activeHousehold) {
       setUnreadCount(0);
       return;
@@ -77,7 +79,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [activeHousehold]);
+  }, [activeHousehold, notificationsRevision]);
 
   useEffect(() => {
     if (

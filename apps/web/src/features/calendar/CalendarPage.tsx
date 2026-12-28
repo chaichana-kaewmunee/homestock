@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { InventoryItemDTO, PaginationMeta } from "@homestock/shared";
+import {
+  getLocalDateString,
+  type InventoryItemDTO,
+  type PaginationMeta,
+} from "@homestock/shared";
 import {
   Alert,
   Button,
@@ -13,16 +17,29 @@ import {
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
+function getHouseholdMonthStart(timezone?: string): Date {
+  const localDate = getLocalDateString(timezone ?? "Asia/Bangkok");
+  const year = Number(localDate.slice(0, 4));
+  const month = Number(localDate.slice(5, 7)) - 1;
+  return new Date(year, month, 1);
+}
+
 export function CalendarPage() {
-  const { activeHousehold } = useApp();
+  const { activeHousehold, lastWsEvent } = useApp();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isTruncated, setIsTruncated] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cursor, setCursor] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  });
+  const [cursor, setCursor] = useState(() =>
+    getHouseholdMonthStart(activeHousehold?.timezone)
+  );
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeHousehold) return;
+    setCursor(getHouseholdMonthStart(activeHousehold.timezone));
+    setSelectedDate(null);
+  }, [activeHousehold]);
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
@@ -42,6 +59,7 @@ export function CalendarPage() {
         currentPage += 1;
       } while (currentPage <= totalPages && currentPage <= 20);
 
+      setIsTruncated(totalPages > 20);
       setItems(collected);
     } catch (err) {
       setError(
@@ -57,6 +75,16 @@ export function CalendarPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (
+      lastWsEvent &&
+      lastWsEvent.householdId === activeHousehold?.id &&
+      lastWsEvent.event.startsWith("inventory.")
+    ) {
+      void load();
+    }
+  }, [lastWsEvent, activeHousehold?.id, load]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, InventoryItemDTO[]>();
@@ -82,6 +110,9 @@ export function CalendarPage() {
     );
   }
 
+  const todayLocal = activeHousehold
+    ? getLocalDateString(activeHousehold.timezone)
+    : null;
   const monthLabel = cursor.toLocaleString("en-US", {
     month: "long",
     year: "numeric",
@@ -123,6 +154,12 @@ export function CalendarPage() {
       />
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {isTruncated && (
+        <Alert
+          variant="info"
+          message="Showing the first 2,000 active inventory items on the calendar. Use Inventory filters to search larger pantries."
+        />
+      )}
 
       {loading ? (
         <div className="grid gap-6 lg:grid-cols-3">
@@ -155,6 +192,7 @@ export function CalendarPage() {
               }
               const dayItems = byDate.get(dateStr) ?? [];
               const isSelected = selectedDate === dateStr;
+              const isToday = todayLocal === dateStr;
               const dayNum = Number(dateStr.slice(8, 10));
               return (
                 <button
@@ -163,8 +201,10 @@ export function CalendarPage() {
                   onClick={() => setSelectedDate(dateStr)}
                   className={`flex h-16 flex-col items-start justify-between rounded-lg border p-1.5 text-left transition-colors cursor-pointer ${
                     isSelected
-                      ? "border-emerald-600 bg-emerald-50"
-                      : "border-stone-200 bg-white hover:bg-stone-50"
+                      ? "border-brand-600 bg-brand-50"
+                      : isToday
+                        ? "border-brand-600/60 bg-surface ring-1 ring-brand-600/30 hover:bg-stone-50"
+                        : "border-stone-200 bg-surface hover:bg-stone-50"
                   }`}
                 >
                   <span className="text-xs font-medium text-stone-700">

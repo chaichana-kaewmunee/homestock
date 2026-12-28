@@ -52,7 +52,12 @@ export const websocketRoutes = new Elysia().ws("/ws", {
       return;
     }
 
-    const auth = await resolveSessionFromRequest(rawRequest);
+    let auth: Awaited<ReturnType<typeof resolveSessionFromRequest>> = null;
+    try {
+      auth = await resolveSessionFromRequest(rawRequest);
+    } catch {
+      auth = null;
+    }
     if (!auth) {
       ws.close(4001, "Authentication required");
       return;

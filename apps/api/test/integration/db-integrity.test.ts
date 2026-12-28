@@ -15,6 +15,7 @@ import {
 } from "../../src/db/schema/index";
 import { dashboardService } from "../../src/modules/dashboard/service";
 import { notificationService } from "../../src/modules/notifications/service";
+import { shoppingListService } from "../../src/modules/shopping-list/service";
 import { authService } from "../../src/modules/auth/service";
 import { escapeLikePattern, inventoryService } from "../../src/modules/inventory/service";
 import { authorizationService } from "../../src/security/authorization";
@@ -357,9 +358,38 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       })
       .returning();
 
+    const agedNotifDate = new Date(Date.now() - 95 * 24 * 60 * 60 * 1000);
+    const [agedNotif] = await db
+      .insert(notifications)
+      .values({
+        householdId: householdAId,
+        type: "low_stock",
+        title: "Aged 95d alert",
+        message: "Should be pruned by 90d retention",
+        idempotencyKey: `aged-prune-${suffix}`,
+        createdAt: agedNotifDate,
+      })
+      .returning();
+
+    // DR-01: aged expired alert for an active (unarchived) item MUST be preserved
+    // so its DB-level idempotency key keeps preventing duplicate expired alerts past 90 days.
+    const [agedActiveExpiredNotif] = await db
+      .insert(notifications)
+      .values({
+        householdId: householdAId,
+        inventoryItemId: itemAId,
+        type: "expired",
+        title: "Aged 95d expired alert",
+        message: "Must remain to preserve idempotency key",
+        idempotencyKey: `aged-expired-keep-${suffix}`,
+        createdAt: agedNotifDate,
+      })
+      .returning();
+
     const pruned = await pruneExpiredRecords();
     expect(pruned.deletedSessions).toBeGreaterThanOrEqual(1);
     expect(pruned.deletedJobs).toBeGreaterThanOrEqual(1);
+    expect(pruned.deletedNotifications).toBeGreaterThanOrEqual(1);
 
     const remainingSessions = await db
       .select()
@@ -369,9 +399,19 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
       .select()
       .from(notificationJobs)
       .where(eq(notificationJobs.id, oldJob!.id));
+    const remainingAgedNotifs = await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.id, agedNotif!.id));
+    const remainingExpiredKeep = await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.id, agedActiveExpiredNotif!.id));
 
     expect(remainingSessions.length).toBe(0);
     expect(remainingJobs.length).toBe(0);
+    expect(remainingAgedNotifs.length).toBe(0);
+    expect(remainingExpiredKeep.length).toBe(1);
   });
 
   it("AUD-SEC-04: performs dummy Argon2id verification on unknown email login", async () => {
@@ -439,5 +479,82 @@ describe.skipIf(!dbAvailable)("PostgreSQL Integrity & Constraints", () => {
     expect(marked).toBeGreaterThanOrEqual(1);
     const dashBAfter = await dashboardService.getSummary(householdAId, memberB!.id);
     expect(dashBAfter.unreadNotifications).toBe(0);
+  });
+
+  it("DEF-05, DEF-06 & DEF-11: blocks quantity overflow, mismatched movement sign, and archived-item PATCH, and populates linked shopping inventoryItemName", async () => {
+    const meta = { ipAddress: "127.0.0.1", userAgent: "bun-test" };
+    const created = await inventoryService.create(
+      householdAId,
+      userId,
+      {
+        name: `GuardItem-${suffix}`,
+        location: "Pantry",
+        quantity: 999_999_990,
+        unit: "g",
+        lowStockThreshold: 0,
+      },
+      meta
+    );
+
+    // Overflowing NUMERIC(12,3) max (999,999,999) rejects with 400 AppError instead of 500 PG overflow
+    await expect(
+      inventoryService.adjustQuantity(
+        householdAId,
+        created.id,
+        userId,
+        { movementType: "increase", quantityChange: 25 },
+        meta
+      )
+    ).rejects.toThrow("exceeds maximum allowed limit");
+
+    // Service-level movement sign enforcement
+    await expect(
+      inventoryService.adjustQuantity(
+        householdAId,
+        created.id,
+        userId,
+        { movementType: "increase", quantityChange: -1 },
+        meta
+      )
+    ).rejects.toThrow("requires a positive quantityChange");
+
+    // Linked shopping item returns real inventoryItemName on create and update
+    const shopCreated = await shoppingListService.create(householdAId, userId, {
+      name: "Restock GuardItem",
+      inventoryItemId: created.id,
+      quantity: 2,
+      unit: "g",
+    });
+    expect(shopCreated.inventoryItemName).toBe(created.name);
+
+    const shopUpdated = await shoppingListService.update(
+      householdAId,
+      shopCreated.id,
+      userId,
+      { status: "purchased" }
+    );
+    expect(shopUpdated.inventoryItemName).toBe(created.name);
+
+    // Archiving prevents PATCH updates until restored
+    await inventoryService.archive(householdAId, created.id, userId, meta);
+    await expect(
+      inventoryService.update(
+        householdAId,
+        created.id,
+        userId,
+        { name: "Mutated While Archived" },
+        meta
+      )
+    ).rejects.toThrow("Active inventory item not found");
+
+    await inventoryService.restore(householdAId, created.id, userId, meta);
+    const updatedAfterRestore = await inventoryService.update(
+      householdAId,
+      created.id,
+      userId,
+      { name: `Restored-${suffix}` },
+      meta
+    );
+    expect(updatedAfterRestore.name).toBe(`Restored-${suffix}`);
   });
 });

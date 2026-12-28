@@ -10,6 +10,7 @@ import { AppError } from "../../lib/errors";
 import {
   assertCanManageTargetMember,
   authorizationService,
+  hasPermission,
 } from "../../security/authorization";
 import { wsHub } from "../../websocket/hub";
 import { auditLogService } from "../audit-logs/service";
@@ -237,15 +238,9 @@ export const householdService = {
     newRole: HouseholdRole,
     meta: RequestMeta
   ): Promise<HouseholdMemberDTO> {
-    const actor = await authorizationService.requirePermission(
-      householdId,
-      actorUserId,
-      "members:change_role"
-    );
-
     const updated = await db.transaction(async (tx) => {
       // Serialize membership role mutations per household to prevent write-skew
-      // where two owners concurrently demote each other under READ COMMITTED.
+      // and TOCTOU races where an actor is concurrently removed or demoted.
       const [lockedHousehold] = await tx
         .select({ id: households.id })
         .from(households)
@@ -255,6 +250,28 @@ export const householdService = {
 
       if (!lockedHousehold) {
         throw AppError.notFound("Household not found");
+      }
+
+      const [freshActor] = await tx
+        .select({
+          role: householdMembers.role,
+        })
+        .from(householdMembers)
+        .innerJoin(users, eq(householdMembers.userId, users.id))
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, actorUserId),
+            eq(users.isActive, true)
+          )
+        )
+        .limit(1);
+
+      if (!freshActor) {
+        throw AppError.notFound("Household not found");
+      }
+      if (!hasPermission(freshActor.role, "members:change_role")) {
+        throw AppError.forbidden();
       }
 
       const [target] = await tx
@@ -272,7 +289,7 @@ export const householdService = {
         throw AppError.notFound("Member not found in household");
       }
 
-      assertCanManageTargetMember(actor.role, target.role, newRole);
+      assertCanManageTargetMember(freshActor.role, target.role, newRole);
 
       if (target.role === "owner" && newRole !== "owner") {
         const [ownerCount] = await tx
@@ -355,15 +372,11 @@ export const householdService = {
     targetUserId: string,
     meta: RequestMeta
   ): Promise<void> {
-    const actor = await authorizationService.requirePermission(
-      householdId,
-      actorUserId,
-      "members:remove"
-    );
+    const isSelfLeave = actorUserId === targetUserId;
 
     await db.transaction(async (tx) => {
       // Serialize membership removal per household to prevent write-skew
-      // where two owners concurrently remove each other under READ COMMITTED.
+      // and TOCTOU races where an actor is concurrently removed or demoted.
       const [lockedHousehold] = await tx
         .select({ id: households.id })
         .from(households)
@@ -372,6 +385,25 @@ export const householdService = {
         .limit(1);
 
       if (!lockedHousehold) {
+        throw AppError.notFound("Household not found");
+      }
+
+      const [freshActor] = await tx
+        .select({
+          role: householdMembers.role,
+        })
+        .from(householdMembers)
+        .innerJoin(users, eq(householdMembers.userId, users.id))
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, actorUserId),
+            eq(users.isActive, true)
+          )
+        )
+        .limit(1);
+
+      if (!freshActor) {
         throw AppError.notFound("Household not found");
       }
 
@@ -390,7 +422,12 @@ export const householdService = {
         throw AppError.notFound("Member not found in household");
       }
 
-      assertCanManageTargetMember(actor.role, target.role);
+      if (!isSelfLeave) {
+        if (!hasPermission(freshActor.role, "members:remove")) {
+          throw AppError.forbidden();
+        }
+        assertCanManageTargetMember(freshActor.role, target.role);
+      }
 
       if (target.role === "owner") {
         const [ownerCount] = await tx
@@ -417,12 +454,17 @@ export const householdService = {
         );
     });
 
-    wsHub.unsubscribeUserFromHousehold(targetUserId, householdId);
+    // Deliver targeted removal event atomically with unsubscribe on the same control
+    // channel so remote API replicas always notify before removing the socket (DR-04).
+    wsHub.unsubscribeUserFromHousehold(targetUserId, householdId, {
+      event: "household.member.updated",
+      payload: { userId: targetUserId, removed: true },
+    });
 
     await auditLogService.record({
       householdId,
       actorUserId,
-      action: "household.member_removed",
+      action: isSelfLeave ? "household.member_left" : "household.member_removed",
       resourceType: "household_member",
       resourceId: targetUserId,
       ipAddress: meta.ipAddress,

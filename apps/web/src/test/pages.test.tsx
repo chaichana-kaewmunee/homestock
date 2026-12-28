@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MembersPage } from "../features/households/HouseholdManagementPages";
 import { InventoryFormPage } from "../features/inventory/InventoryFormPage";
 import { MovementsPage } from "../features/inventory-movements/MovementsPage";
-import { AppProvider } from "../lib/context";
+import { AppProvider, useApp } from "../lib/context";
 
 function baseAuthResponse(url: string): Response | null {
   if (url.includes("/api/auth/me")) {
@@ -297,5 +298,312 @@ describe("InventoryFormPage — Edit Mode Loading Skeleton & Error Handling", ()
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Inventory item not found");
+  });
+});
+
+function WsStatusConsumer() {
+  const { user, activeHousehold } = useApp();
+  if (!user) return <div>SignedOut</div>;
+  return <div>Role:{activeHousehold?.role ?? "none"}</div>;
+}
+
+describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave", () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    globalThis.WebSocket = OriginalWebSocket;
+  });
+
+  it("AppProvider refreshes household role on household.member.updated and re-verifies session on WS close 4001", async () => {
+    interface FakeSocket {
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onclose: ((e: { code: number }) => void) | null;
+      onerror: (() => void) | null;
+      send: (data: string) => void;
+      close: () => void;
+    }
+    const sockets: FakeSocket[] = [];
+    class MockWebSocket implements FakeSocket {
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: ((e: { code: number }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor(_url: string) {
+        sockets.push(this);
+      }
+    }
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+
+    let currentRole: "admin" | "member" = "admin";
+    let sessionRevoked = false;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        if (sessionRevoked) {
+          return new Response(
+            JSON.stringify({
+              success: false,
+              error: { code: "AUTHENTICATION_REQUIRED", message: "Revoked", details: [] },
+            }),
+            { status: 401 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "user-1",
+                name: "Sync User",
+                email: "sync@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "hh-1",
+                name: "Main Home",
+                timezone: "Asia/Bangkok",
+                expiringSoonDays: 7,
+                role: currentRole,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AppProvider>
+          <WsStatusConsumer />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Role:admin")).toBeInTheDocument();
+    expect(sockets.length).toBeGreaterThan(0);
+    const activeSocket = sockets[sockets.length - 1]!;
+
+    // Simulate role demotion event over WebSocket
+    currentRole = "member";
+    await act(async () => {
+      activeSocket.onopen?.();
+      activeSocket.onmessage?.({
+        data: JSON.stringify({
+          event: "household.member.updated",
+          eventId: "ev-1",
+          householdId: "hh-1",
+          occurredAt: new Date().toISOString(),
+          payload: { userId: "user-1", role: "member" },
+        }),
+      });
+    });
+
+    expect(await screen.findByText("Role:member")).toBeInTheDocument();
+
+    // Simulate server revoking session and closing WS with code 4001
+    sessionRevoked = true;
+    await act(async () => {
+      activeSocket.onclose?.({ code: 4001 });
+    });
+
+    expect(await screen.findByText("SignedOut")).toBeInTheDocument();
+  });
+
+  it("DR-03: caps repeated WS 4001 silent /api/auth/me re-checks instead of looping indefinitely", async () => {
+    interface FakeSocket {
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onclose: ((e: { code: number }) => void) | null;
+      onerror: (() => void) | null;
+      send: (data: string) => void;
+      close: () => void;
+    }
+    const sockets: FakeSocket[] = [];
+    class MockWebSocket implements FakeSocket {
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: ((e: { code: number }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor(_url: string) {
+        sockets.push(this);
+      }
+    }
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+
+    let meCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        meCalls += 1;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "user-1",
+                name: "Loop Guard User",
+                email: "loop@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "hh-1",
+                name: "Main Home",
+                timezone: "Asia/Bangkok",
+                expiringSoonDays: 7,
+                role: "owner",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AppProvider>
+          <WsStatusConsumer />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Role:owner")).toBeInTheDocument();
+    expect(meCalls).toBe(1);
+
+    // Fire 4 consecutive 4001 closes while /api/auth/me stays 200 — capped at 2 re-checks (total 3)
+    for (let i = 0; i < 4; i += 1) {
+      const latest = sockets[sockets.length - 1]!;
+      await act(async () => {
+        latest.onclose?.({ code: 4001 });
+      });
+    }
+
+    await waitFor(() => {
+      expect(meCalls).toBe(3);
+    });
+  });
+
+  it("MembersPage allows a regular member to leave the household via confirmation dialog", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "member-1",
+                name: "Regular Member",
+                email: "member@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "hh-1",
+                name: "Shared Home",
+                timezone: "Asia/Bangkok",
+                expiringSoonDays: 7,
+                role: "member",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households/hh-1/members") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              { userId: "owner-1", name: "Owner", email: "owner@example.com", role: "owner", joinedAt: new Date().toISOString() },
+              { userId: "member-1", name: "Regular Member", email: "member@example.com", role: "member", joinedAt: new Date().toISOString() },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/households/hh-1/members/member-1") && init?.method === "DELETE") {
+        return new Response(JSON.stringify({ success: true, data: { removed: true } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/members"]}>
+        <AppProvider>
+          <Routes>
+            <Route path="/members" element={<MembersPage />} />
+            <Route path="/households" element={<div>Households Directory</div>} />
+          </Routes>
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const leaveBtn = await screen.findByRole("button", { name: "Leave household" });
+    await user.click(leaveBtn);
+    expect(screen.getByRole("dialog")).toHaveTextContent('Leave "Shared Home"?');
+
+    await user.click(
+      screen.getAllByRole("button", { name: "Leave household" })[1]!
+    );
+
+    expect(await screen.findByText("Households Directory")).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/households/hh-1/members/member-1"),
+      expect.objectContaining({ method: "DELETE" })
+    );
   });
 });

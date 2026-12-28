@@ -175,7 +175,9 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
       const firstRejected = rejected[0];
       expect(firstRejected).toBeDefined();
       expect(firstRejected?.reason).toBeInstanceOf(AppError);
-      expect((firstRejected!.reason as AppError).statusCode).toBe(409);
+      // After Winner demotes Loser to 'member', serialized Loser re-reads their fresh role
+      // ('member') inside the transaction and is rejected with 403 FORBIDDEN (DEF-01).
+      expect((firstRejected!.reason as AppError).statusCode).toBe(403);
 
       const remainingOwners = await db
         .select()
@@ -230,7 +232,20 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
       const firstRejectedRem = rejected[0];
       expect(firstRejectedRem).toBeDefined();
       expect(firstRejectedRem?.reason).toBeInstanceOf(AppError);
-      expect((firstRejectedRem!.reason as AppError).statusCode).toBe(409);
+      // After Winner removes Loser from household_members, serialized Loser re-reads their
+      // membership inside the transaction and is rejected with 404 NOT FOUND (DEF-01),
+      // while concurrent self-leave of 2 owners rejects the last remaining owner with 409.
+      expect((firstRejectedRem!.reason as AppError).statusCode).toBe(404);
+
+      const selfLeaveResults = await Promise.allSettled([
+        householdService.removeMember(hh!.id, o1!.id, o1!.id, meta),
+        householdService.removeMember(hh!.id, o2!.id, o2!.id, meta),
+      ]);
+      // Whichever owner remained in the household cannot self-leave as last owner (409)
+      const codes = selfLeaveResults
+        .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+        .map((r) => (r.reason as AppError).statusCode);
+      expect(codes).toContain(409);
 
       const remainingOwners = await db
         .select()
@@ -346,4 +361,262 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
       await db.delete(users).where(eq(users.id, uOptOut!.id));
     }
   });
+
+  it("DEF-01: blocks TOCTOU privilege persistence when an Owner removes an Admin concurrently with Admin mutating a Member", async () => {
+    const hash = await Bun.password.hash("TestPass1!", { algorithm: "argon2id" });
+    const insertedUsers = await db
+      .insert(users)
+      .values([
+        { name: "TOCTOU Owner", email: `toctou-o-${suffix}@test.local`, passwordHash: hash },
+        { name: "TOCTOU Admin", email: `toctou-a-${suffix}@test.local`, passwordHash: hash },
+        { name: "TOCTOU Member", email: `toctou-m-${suffix}@test.local`, passwordHash: hash },
+      ])
+      .returning();
+    const owner = insertedUsers[0];
+    const admin = insertedUsers[1];
+    const member = insertedUsers[2];
+    if (!owner || !admin || !member) throw new Error("Failed to seed TOCTOU users");
+
+    const [hh] = await db
+      .insert(households)
+      .values({ name: `TOCTOU Home ${suffix}`, createdBy: owner.id })
+      .returning();
+    if (!hh) throw new Error("Failed to seed TOCTOU household");
+
+    try {
+      await db.insert(householdMembers).values([
+        { householdId: hh.id, userId: owner.id, role: "owner" },
+        { householdId: hh.id, userId: admin.id, role: "admin" },
+        { householdId: hh.id, userId: member.id, role: "member" },
+      ]);
+
+      const meta = { ipAddress: "127.0.0.1", userAgent: "bun-test" };
+
+      // Hold row lock briefly so both mutations queue on `SELECT ... FROM households FOR UPDATE`
+      // in deterministic order: Owner evicting Admin first, Admin promoting Member second.
+      let releaseBarrier!: () => void;
+      const barrierTxDone = new Promise<void>((resolveTxDone) => {
+        void (async () => {
+          await db.transaction(async (tx) => {
+            await tx
+              .select({ id: households.id })
+              .from(households)
+              .where(eq(households.id, hh.id))
+              .for("update");
+            await new Promise<void>((r) => {
+              releaseBarrier = r;
+            });
+          });
+          resolveTxDone();
+        })();
+      });
+
+      while (!releaseBarrier) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+
+      const ownerEvictsAdmin = householdService.removeMember(
+        hh.id,
+        owner.id,
+        admin.id,
+        meta
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      const adminPromotesMember = householdService.updateMemberRole(
+        hh.id,
+        admin.id,
+        member.id,
+        "admin",
+        meta
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      const settledPromise = Promise.allSettled([
+        ownerEvictsAdmin,
+        adminPromotesMember,
+      ]);
+      releaseBarrier();
+      await barrierTxDone;
+
+      const [ownerRes, adminRes] = await settledPromise;
+      expect(ownerRes.status).toBe("fulfilled");
+      expect(adminRes.status).toBe("rejected");
+      if (adminRes.status === "rejected") {
+        expect(adminRes.reason).toBeInstanceOf(AppError);
+        expect((adminRes.reason as AppError).statusCode).toBe(404);
+      }
+
+      const [memberRow] = await db
+        .select()
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, hh.id),
+            eq(householdMembers.userId, member.id)
+          )
+        );
+      expect(memberRow?.role).toBe("member");
+    } finally {
+      await db.delete(households).where(eq(households.id, hh.id));
+      await db.delete(users).where(eq(users.id, owner.id));
+      await db.delete(users).where(eq(users.id, admin.id));
+      await db.delete(users).where(eq(users.id, member.id));
+    }
+  });
+
+  it(
+    "DEF-04: fires expiring_soon strictly once per milestone (expiringSoonDays, 7, 3, 1, 0) and expired strictly once per expiryDate across multi-instance workers and restarts",
+    async () => {
+      const hash = "prehashed-not-used-for-login";
+    const [activeOwner, disabledMember] = await db
+      .insert(users)
+      .values([
+        { name: "Milestone Owner", email: `ms-owner-${suffix}@test.local`, passwordHash: hash, isActive: true },
+        { name: "Disabled Member", email: `ms-dis-${suffix}@test.local`, passwordHash: hash, isActive: false },
+      ])
+      .returning();
+    if (!activeOwner || !disabledMember) throw new Error("Failed to seed milestone users");
+
+    const [hhCustom] = await db
+      .insert(households)
+      .values({
+        name: `Milestone10 ${suffix}`,
+        timezone: "UTC",
+        expiringSoonDays: 10,
+        createdBy: activeOwner.id,
+      })
+      .returning();
+    const [hhOverlap7] = await db
+      .insert(households)
+      .values({
+        name: `Milestone7 ${suffix}`,
+        timezone: "UTC",
+        expiringSoonDays: 7,
+        createdBy: activeOwner.id,
+      })
+      .returning();
+    if (!hhCustom || !hhOverlap7) throw new Error("Failed to seed milestone households");
+
+    try {
+      await db.insert(householdMembers).values([
+        { householdId: hhCustom.id, userId: activeOwner.id, role: "owner" },
+        { householdId: hhCustom.id, userId: disabledMember.id, role: "member" },
+        { householdId: hhOverlap7.id, userId: activeOwner.id, role: "owner" },
+      ]);
+
+      const [item10] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId: hhCustom.id,
+          name: "Custom 10d Milk",
+          location: "Fridge",
+          quantity: "2.000",
+          unit: "L",
+          lowStockThreshold: "0.000",
+          expiryDate: "2026-08-20",
+        })
+        .returning();
+      const [item7] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId: hhOverlap7.id,
+          name: "Overlap 7d Butter",
+          location: "Fridge",
+          quantity: "2.000",
+          unit: "pack",
+          lowStockThreshold: "0.000",
+          expiryDate: "2026-08-20",
+        })
+        .returning();
+      if (!item10 || !item7) throw new Error("Failed to seed milestone items");
+
+      const countFor = async (targetItemId: string) => {
+        const rows = await db
+          .select()
+          .from(notifications)
+          .where(eq(notifications.inventoryItemId, targetItemId));
+        return rows;
+      };
+
+      // 15 days before expiry -> normal -> 0 notifications
+      await generateHouseholdNotifications(new Date("2026-08-05T09:00:00Z"));
+      expect((await countFor(item10.id)).length).toBe(0);
+
+      // 10 days before expiry -> custom expiringSoonDays=10 milestone under 5 concurrent workers -> strictly 1
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          generateHouseholdNotifications(new Date("2026-08-10T09:00:00Z"))
+        )
+      );
+      expect((await countFor(item10.id)).length).toBe(1);
+
+      // 9 and 8 days before expiry (intermediate days / worker restarts) -> still 1 (no daily spam!)
+      await generateHouseholdNotifications(new Date("2026-08-11T09:00:00Z"));
+      await generateHouseholdNotifications(new Date("2026-08-12T09:00:00Z"));
+      expect((await countFor(item10.id)).length).toBe(1);
+
+      // 7 days before expiry -> 7d milestone fires once for item10 (total 2) and once for overlapping item7 (total 1)
+      await Promise.all(
+        Array.from({ length: 4 }, () =>
+          generateHouseholdNotifications(new Date("2026-08-13T09:00:00Z"))
+        )
+      );
+      expect((await countFor(item10.id)).length).toBe(2);
+      expect((await countFor(item7.id)).length).toBe(1);
+
+      // 5 days before expiry -> no duplicate
+      await generateHouseholdNotifications(new Date("2026-08-15T09:00:00Z"));
+      expect((await countFor(item10.id)).length).toBe(2);
+
+      // 3d, 2d (skip), 1d, 0d milestones -> +3 notifications (total 5 expiring_soon)
+      await generateHouseholdNotifications(new Date("2026-08-17T09:00:00Z"));
+      await generateHouseholdNotifications(new Date("2026-08-18T09:00:00Z"));
+      await generateHouseholdNotifications(new Date("2026-08-19T09:00:00Z"));
+      await generateHouseholdNotifications(new Date("2026-08-20T09:00:00Z"));
+      expect((await countFor(item10.id)).length).toBe(5);
+
+      // Post-expiry (-1d under 5 concurrent workers, then -2d and -5d) -> strictly 1 expired notification total!
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          generateHouseholdNotifications(new Date("2026-08-21T09:00:00Z"))
+        )
+      );
+      await generateHouseholdNotifications(new Date("2026-08-22T09:00:00Z"));
+      await generateHouseholdNotifications(new Date("2026-08-25T09:00:00Z"));
+
+      const finalNotifs = await countFor(item10.id);
+      expect(finalNotifs.filter((n) => n.type === "expiring_soon").length).toBe(5);
+      expect(finalNotifs.filter((n) => n.type === "expired").length).toBe(1);
+
+      // Disabled user with default prefs must not generate notifications when active owner opts out
+      await db.insert(notificationPreferences).values({
+        householdId: hhCustom.id,
+        userId: activeOwner.id,
+        expiringSoonEnabled: false,
+        expiredEnabled: false,
+        lowStockEnabled: false,
+      });
+      const [mutedItem] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId: hhCustom.id,
+          name: "Disabled Check Item",
+          location: "Pantry",
+          quantity: "1.000",
+          unit: "pcs",
+          expiryDate: "2026-08-19",
+        })
+        .returning();
+      if (!mutedItem) throw new Error("Failed to seed mutedItem");
+      await generateHouseholdNotifications(new Date("2026-08-21T09:00:00Z"));
+      expect((await countFor(mutedItem.id)).length).toBe(0);
+    } finally {
+      await db.delete(households).where(eq(households.id, hhCustom.id));
+      await db.delete(households).where(eq(households.id, hhOverlap7.id));
+      await db.delete(users).where(eq(users.id, activeOwner.id));
+      await db.delete(users).where(eq(users.id, disabledMember.id));
+    }
+  },
+  15_000
+  );
 });

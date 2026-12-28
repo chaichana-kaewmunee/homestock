@@ -2,9 +2,17 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useLocation } from "react-router-dom";
+import { CalendarPage } from "../features/calendar/CalendarPage";
 import { CategoriesPage } from "../features/categories/CategoriesPage";
+import { InventoryListPage } from "../features/inventory/InventoryListPage";
 import { ShoppingListPage } from "../features/shopping-list/ShoppingListPage";
 import { AppProvider } from "../lib/context";
+
+function LocationProbe() {
+  const loc = useLocation();
+  return <div data-testid="router-search">{loc.search}</div>;
+}
 
 function mockAuthenticatedFetch(
   extraHandler: (url: string, init?: RequestInit) => Response | Promise<Response> | null
@@ -155,7 +163,8 @@ describe("Phase A-C Feature Components — Behavior", () => {
               {
                 id: "s-1",
                 householdId: "hh-1",
-                inventoryItemId: null,
+                inventoryItemId: "inv-oat-1",
+                inventoryItemName: "Pantry Oat Milk",
                 name: "Oat Milk",
                 quantity: 2,
                 unit: "carton",
@@ -182,6 +191,17 @@ describe("Phase A-C Feature Components — Behavior", () => {
     await waitFor(() => {
       expect(screen.getByText("Oat Milk")).toBeInTheDocument();
     });
+    // DEF-12: renders linked pantry badge and requires confirmation before deleting
+    expect(
+      screen.getByRole("link", { name: "Linked: Pantry Oat Milk" })
+    ).toHaveAttribute("href", "/inventory/inv-oat-1");
+
+    await user.click(screen.getByRole("button", { name: "Delete Oat Milk" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent('Remove "Oat Milk"?');
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" })
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Purchased" }));
     await waitFor(() => {
@@ -196,6 +216,71 @@ describe("Phase A-C Feature Components — Behavior", () => {
     await user.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Database unavailable");
+    });
+  });
+
+  it("DEF-12: CalendarPage displays truncation notice >2,000 items and InventoryListPage syncs filters to URL query params", async () => {
+    mockAuthenticatedFetch((url) => {
+      if (url.includes("/inventory/locations")) {
+        return new Response(JSON.stringify({ success: true, data: ["Fridge"] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/categories")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/inventory")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [],
+            meta: { page: 1, pageSize: 100, total: 2500, totalPages: 25 },
+          }),
+          { status: 200 }
+        );
+      }
+      return null;
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <MemoryRouter>
+        <AppProvider>
+          <CalendarPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(
+      await screen.findByText(/Showing the first 2,000 active inventory items/i)
+    ).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/inventory?expiryStatus=expired"]}>
+        <AppProvider>
+          <LocationProbe />
+          <InventoryListPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId("router-search")).toHaveTextContent(
+      "?expiryStatus=expired"
+    );
+
+    await user.selectOptions(
+      screen.getByLabelText("Filter by expiry status"),
+      "expiring_soon"
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Low stock only" }));
+
+    await waitFor(() => {
+      const qs = screen.getByTestId("router-search").textContent ?? "";
+      expect(qs).toContain("expiryStatus=expiring_soon");
+      expect(qs).toContain("lowStockOnly=true");
     });
   });
 });

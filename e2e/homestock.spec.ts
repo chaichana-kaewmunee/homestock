@@ -128,6 +128,10 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
     await page
       .getByRole("button", { name: "Delete Free-range Eggs" })
       .click();
+    await expect(page.getByRole("dialog")).toContainText(
+      'Remove "Free-range Eggs"?'
+    );
+    await page.getByRole("button", { name: "Remove item" }).click();
     await expect(page.getByText("Free-range Eggs")).toHaveCount(0);
 
     // 10. Sign out & verify session revoked
@@ -326,10 +330,11 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await ownerPage.getByRole("button", { name: "To shopping list" }).click();
       await expect(ownerPage.getByText('Added "Green Tea" to your shopping list.')).toBeVisible();
 
-      // Verify item appears in Shopping List
+      // Verify item appears in Shopping List with linked pantry badge
       await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Shopping list" }).click();
       await expect(ownerPage.getByRole("heading", { name: "Shopping List", exact: true })).toBeVisible();
       await expect(ownerPage.getByText("Green Tea", { exact: true })).toBeVisible();
+      await expect(ownerPage.getByRole("link", { name: "Linked: Green Tea" })).toBeVisible();
 
       // Location filter & Archive/Restore flow
       await ownerPage.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Inventory" }).click();

@@ -13,7 +13,6 @@ homestock/
 │   └── shared/         # Zod validation schemas, DTO types, enums, constants, expiry logic
 ├── infrastructure/
 │   └── docker/         # API & Web Dockerfiles, test DB init SQL
-├── docs/               # Architecture, ADR, ERD, Threat Model
 ├── .github/workflows/  # CI pipeline
 └── docker-compose.yml  # Local PostgreSQL 16 service
 ```
@@ -59,10 +58,3 @@ homestock/
 | `bun run db:generate` | Generate Drizzle SQL migrations |
 | `bun run db:migrate` | Apply migrations to PostgreSQL |
 | `bun run db:seed` | Seed sample household data (idempotent) |
-
-## Documentation
-
-- [System Architecture](docs/architecture/SYSTEM-ARCHITECTURE.md)
-- [Architecture Decision Records (ADR)](docs/architecture/ADR.md)
-- [Entity Relationship Diagram (ERD)](docs/database/ERD.md)
-- [Threat Model](docs/security/THREAT-MODEL.md)

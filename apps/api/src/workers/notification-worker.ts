@@ -7,7 +7,7 @@ import {
   type NotificationType,
 } from "@homestock/shared";
 import { config } from "../config/env";
-import { db } from "../db/client";
+import { db, sqlClient } from "../db/client";
 import {
   householdMembers,
   households,
@@ -16,6 +16,7 @@ import {
   notificationPreferences,
   notifications,
   sessions,
+  users,
 } from "../db/schema/index";
 import { logger } from "../lib/logger";
 import { wsHub } from "../websocket/hub";
@@ -26,13 +27,25 @@ export function buildNotificationIdempotencyKey(
   householdId: string,
   itemId: string,
   type: NotificationType,
-  localDate: string,
   bucket: string
 ): string {
-  return `${householdId}:${itemId}:${type}:${localDate}:${bucket}`;
+  return `${householdId}:${itemId}:${type}:${bucket}`;
 }
 
-export async function generateHouseholdNotifications(): Promise<{
+/**
+ * Computes deduplicated, ascending reminder milestones (in days) for a household:
+ * includes household `expiringSoonDays` plus [7, 3, 1, 0] bounded by `expiringSoonDays`.
+ */
+export function resolveExpiringSoonMilestones(expiringSoonDays: number): number[] {
+  const candidates = [expiringSoonDays, ...EXPIRY_REMINDER_OFFSETS_DAYS];
+  return Array.from(new Set(candidates))
+    .filter((offset) => offset >= 0 && offset <= expiringSoonDays)
+    .sort((a, b) => a - b);
+}
+
+export async function generateHouseholdNotifications(
+  now: Date = new Date()
+): Promise<{
   createdNotifications: number;
   createdJobs: number;
 }> {
@@ -40,29 +53,65 @@ export async function generateHouseholdNotifications(): Promise<{
   let createdJobs = 0;
 
   const allHouseholds = await db.select().from(households);
+  if (allHouseholds.length === 0) {
+    return { createdNotifications: 0, createdJobs: 0 };
+  }
+
+  // Batch-load active member preferences and active inventory items across households
+  // in 2 queries instead of 2*H N+1 queries per worker tick (DEF-09).
+  const allMemberPrefs = await db
+    .select({
+      householdId: householdMembers.householdId,
+      userId: householdMembers.userId,
+      expiringSoonEnabled: notificationPreferences.expiringSoonEnabled,
+      expiredEnabled: notificationPreferences.expiredEnabled,
+      lowStockEnabled: notificationPreferences.lowStockEnabled,
+    })
+    .from(householdMembers)
+    .innerJoin(users, eq(householdMembers.userId, users.id))
+    .leftJoin(
+      notificationPreferences,
+      and(
+        eq(notificationPreferences.householdId, householdMembers.householdId),
+        eq(notificationPreferences.userId, householdMembers.userId)
+      )
+    )
+    .where(eq(users.isActive, true));
+
+  const prefsByHousehold = new Map<
+    string,
+    Array<{
+      userId: string;
+      expiringSoonEnabled: boolean | null;
+      expiredEnabled: boolean | null;
+      lowStockEnabled: boolean | null;
+    }>
+  >();
+  for (const row of allMemberPrefs) {
+    const list = prefsByHousehold.get(row.householdId) ?? [];
+    list.push(row);
+    prefsByHousehold.set(row.householdId, list);
+  }
+
+  const allActiveItems = await db
+    .select()
+    .from(inventoryItems)
+    .where(isNull(inventoryItems.archivedAt));
+
+  const itemsByHousehold = new Map<
+    string,
+    Array<typeof inventoryItems.$inferSelect>
+  >();
+  for (const item of allActiveItems) {
+    const list = itemsByHousehold.get(item.householdId) ?? [];
+    list.push(item);
+    itemsByHousehold.set(item.householdId, list);
+  }
 
   for (const household of allHouseholds) {
-    const todayLocal = getLocalDateString(household.timezone);
-
-    // Evaluate preferences across ALL current household members via LEFT JOIN.
-    // Members without an explicit notification_preferences row default to true,
-    // ensuring one member opting out never silences alerts for unconfigured members.
-    const memberPrefs = await db
-      .select({
-        userId: householdMembers.userId,
-        expiringSoonEnabled: notificationPreferences.expiringSoonEnabled,
-        expiredEnabled: notificationPreferences.expiredEnabled,
-        lowStockEnabled: notificationPreferences.lowStockEnabled,
-      })
-      .from(householdMembers)
-      .leftJoin(
-        notificationPreferences,
-        and(
-          eq(notificationPreferences.householdId, householdMembers.householdId),
-          eq(notificationPreferences.userId, householdMembers.userId)
-        )
-      )
-      .where(eq(householdMembers.householdId, household.id));
+    const todayLocal = getLocalDateString(household.timezone, now);
+    const milestones = resolveExpiringSoonMilestones(household.expiringSoonDays);
+    const memberPrefs = prefsByHousehold.get(household.id) ?? [];
 
     const allowExpiringSoon =
       memberPrefs.length > 0 &&
@@ -74,15 +123,11 @@ export async function generateHouseholdNotifications(): Promise<{
       memberPrefs.length > 0 &&
       memberPrefs.some((p) => p.lowStockEnabled ?? true);
 
-    const items = await db
-      .select()
-      .from(inventoryItems)
-      .where(
-        and(
-          eq(inventoryItems.householdId, household.id),
-          isNull(inventoryItems.archivedAt)
-        )
-      );
+    if (!allowExpiringSoon && !allowExpired && !allowLowStock) {
+      continue;
+    }
+
+    const items = itemsByHousehold.get(household.id) ?? [];
 
     for (const item of items) {
       const alerts: Array<{
@@ -95,22 +140,26 @@ export async function generateHouseholdNotifications(): Promise<{
       const expiry = calculateExpiryStatus(
         item.expiryDate,
         household.timezone,
-        household.expiringSoonDays
+        household.expiringSoonDays,
+        now
       );
 
-      if (expiry.status === "expired" && allowExpired) {
+      if (expiry.status === "expired" && allowExpired && item.expiryDate) {
+        // Strictly once per (household, item, expiration date) across restarts & replicas
         alerts.push({
           type: "expired",
           title: `${item.name} has expired`,
           message: `Expired on ${item.expiryDate} (${Math.abs(expiry.daysUntilExpiry ?? 0)} day(s) ago).`,
-          bucket: item.expiryDate ?? todayLocal,
+          bucket: `exp:${item.expiryDate}`,
         });
       } else if (
         expiry.status === "expiring_soon" &&
         allowExpiringSoon &&
-        expiry.daysUntilExpiry !== null
+        expiry.daysUntilExpiry !== null &&
+        item.expiryDate
       ) {
-        const matchedOffset = EXPIRY_REMINDER_OFFSETS_DAYS.find(
+        // Match the tightest reached milestone in ascending [0, 1, 3, 7, expiringSoonDays]
+        const matchedOffset = milestones.find(
           (offset) => expiry.daysUntilExpiry! <= offset
         );
         if (matchedOffset !== undefined) {
@@ -121,7 +170,7 @@ export async function generateHouseholdNotifications(): Promise<{
               expiry.daysUntilExpiry === 0
                 ? `Expires today (${item.expiryDate}).`
                 : `Expires in ${expiry.daysUntilExpiry} day(s) on ${item.expiryDate}.`,
-            bucket: `offset-${matchedOffset}-${item.expiryDate}`,
+            bucket: `milestone:${matchedOffset}:${item.expiryDate}`,
           });
         }
       }
@@ -133,7 +182,7 @@ export async function generateHouseholdNotifications(): Promise<{
           type: "low_stock",
           title: `Low stock: ${item.name}`,
           message: `Current quantity (${qty} ${item.unit}) is at or below threshold (${threshold} ${item.unit}).`,
-          bucket: todayLocal,
+          bucket: `day:${todayLocal}`,
         });
       }
 
@@ -142,7 +191,6 @@ export async function generateHouseholdNotifications(): Promise<{
           household.id,
           item.id,
           alert.type,
-          todayLocal,
           alert.bucket
         );
 
@@ -312,16 +360,18 @@ const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
 let lastPrunedAt = 0;
 
 /**
- * Deletes expired/old revoked sessions and old completed/failed notification jobs
- * to prevent unbounded table growth (AUD-INFO-01).
+ * Deletes expired/old revoked sessions, old completed/failed notification jobs,
+ * and aged (>90d) notifications to prevent unbounded table growth (AUD-INFO-01, DEF-13).
  */
 export async function pruneExpiredRecords(now = new Date()): Promise<{
   deletedSessions: number;
   deletedJobs: number;
+  deletedNotifications: number;
 }> {
   const expiredSessionCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const revokedSessionCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const completedJobCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const notificationCutoff = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
 
   const deletedSessions = await db
     .delete(sessions)
@@ -346,24 +396,71 @@ export async function pruneExpiredRecords(now = new Date()): Promise<{
     )
     .returning({ id: notificationJobs.id });
 
+  // Delete >90d notifications only for low_stock alerts, unlinked rows, or archived items.
+  // Keep `expired` / `expiring_soon` rows for active (unarchived) items so their DB-level
+  // idempotency keys continue preventing duplicate alerts past 90 days (DR-01).
+  const deletedNotifications = await db
+    .delete(notifications)
+    .where(
+      and(
+        lt(notifications.createdAt, notificationCutoff),
+        or(
+          eq(notifications.type, "low_stock"),
+          isNull(notifications.inventoryItemId),
+          sql`EXISTS (
+            SELECT 1 FROM inventory_items ii
+            WHERE ii.id = ${notifications.inventoryItemId}
+              AND ii.archived_at IS NOT NULL
+          )`
+        )
+      )
+    )
+    .returning({ id: notifications.id });
+
   return {
     deletedSessions: deletedSessions.length,
     deletedJobs: deletedJobs.length,
+    deletedNotifications: deletedNotifications.length,
   };
 }
 
 export async function runNotificationTick(): Promise<void> {
-  const recovered = await recoverStuckJobs();
-  const generated = await generateHouseholdNotifications();
-  const processed = await processPendingNotificationJobs();
+  let recovered = 0;
+  let generated = { createdNotifications: 0, createdJobs: 0 };
 
-  if (Date.now() - lastPrunedAt >= PRUNE_INTERVAL_MS) {
-    lastPrunedAt = Date.now();
-    const pruned = await pruneExpiredRecords();
-    if (pruned.deletedSessions > 0 || pruned.deletedJobs > 0) {
-      logger.info("Retention cleanup completed", pruned);
+  // Coordinate periodic scan/pruning across multi-instance API replicas via
+  // a pinned connection advisory lock (DEF-09), while job delivery below
+  // continues scaling concurrently via FOR UPDATE SKIP LOCKED.
+  const reserved = await sqlClient.reserve();
+  try {
+    const [lockRow] = await reserved<{ acquired: boolean }[]>`
+      SELECT pg_try_advisory_lock(849201, 1) AS acquired
+    `;
+    if (lockRow?.acquired) {
+      try {
+        recovered = await recoverStuckJobs();
+        generated = await generateHouseholdNotifications();
+
+        if (Date.now() - lastPrunedAt >= PRUNE_INTERVAL_MS) {
+          lastPrunedAt = Date.now();
+          const pruned = await pruneExpiredRecords();
+          if (
+            pruned.deletedSessions > 0 ||
+            pruned.deletedJobs > 0 ||
+            pruned.deletedNotifications > 0
+          ) {
+            logger.info("Retention cleanup completed", pruned);
+          }
+        }
+      } finally {
+        await reserved`SELECT pg_advisory_unlock(849201, 1)`.catch(() => {});
+      }
     }
+  } finally {
+    reserved.release();
   }
+
+  const processed = await processPendingNotificationJobs();
 
   if (recovered > 0 || generated.createdNotifications > 0 || processed > 0) {
     logger.info("Notification worker tick completed", {

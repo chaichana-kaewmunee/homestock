@@ -82,10 +82,17 @@ export function InventoryDetailPage() {
     setSavingAdjust(true);
 
     const numeric = Number(changeValue);
+    if (!Number.isFinite(numeric) || Math.abs(numeric) < 0.001) {
+      setError("Amount must be at least 0.001.");
+      setSavingAdjust(false);
+      return;
+    }
     const signedChange =
       movementType === "consumption" || movementType === "decrease"
         ? -Math.abs(numeric)
-        : numeric;
+        : movementType === "increase"
+          ? Math.abs(numeric)
+          : numeric;
 
     try {
       await apiRequest(
@@ -374,6 +381,13 @@ export function InventoryDetailPage() {
             label="Amount"
             type="number"
             step="0.001"
+            min={
+              movementType === "increase" ||
+              movementType === "consumption" ||
+              movementType === "decrease"
+                ? "0.001"
+                : undefined
+            }
             required
             value={changeValue}
             onChange={(e) => setChangeValue(e.target.value)}

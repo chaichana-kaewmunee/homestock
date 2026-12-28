@@ -1,5 +1,11 @@
-import { and, desc, eq } from "drizzle-orm";
-import type { ShoppingItemDTO, ShoppingItemStatus } from "@homestock/shared";
+import { and, count, desc, eq } from "drizzle-orm";
+import {
+  MAX_QUANTITY,
+  MIN_QUANTITY,
+  roundQuantity,
+  type ShoppingItemDTO,
+  type ShoppingItemStatus,
+} from "@homestock/shared";
 import { db } from "../../db/client";
 import { inventoryItems, shoppingListItems } from "../../db/schema/index";
 import { AppError, isPgErrorCode } from "../../lib/errors";
@@ -29,8 +35,10 @@ export const shoppingListService = {
   async list(
     householdId: string,
     userId: string,
-    status?: ShoppingItemStatus
-  ): Promise<ShoppingItemDTO[]> {
+    status?: ShoppingItemStatus,
+    page = 1,
+    pageSize = 100
+  ): Promise<{ items: ShoppingItemDTO[]; total: number }> {
     await authorizationService.requirePermission(
       householdId,
       userId,
@@ -41,6 +49,13 @@ export const shoppingListService = {
     if (status) {
       conditions.push(eq(shoppingListItems.status, status));
     }
+
+    const offset = (page - 1) * pageSize;
+
+    const [totalRow] = await db
+      .select({ total: count() })
+      .from(shoppingListItems)
+      .where(and(...conditions));
 
     const rows = await db
       .select({
@@ -53,9 +68,14 @@ export const shoppingListService = {
         eq(shoppingListItems.inventoryItemId, inventoryItems.id)
       )
       .where(and(...conditions))
-      .orderBy(desc(shoppingListItems.createdAt));
+      .orderBy(desc(shoppingListItems.createdAt))
+      .limit(pageSize)
+      .offset(offset);
 
-    return rows.map((r) => toDTO(r.item, r.inventoryItemName));
+    return {
+      total: Number(totalRow?.total ?? 0),
+      items: rows.map((r) => toDTO(r.item, r.inventoryItemName)),
+    };
   },
 
   async create(
@@ -75,6 +95,13 @@ export const shoppingListService = {
       "shopping:manage"
     );
 
+    const roundedQty = roundQuantity(input.quantity);
+    if (roundedQty < MIN_QUANTITY || roundedQty > MAX_QUANTITY) {
+      throw AppError.validation(
+        `Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`
+      );
+    }
+
     try {
       const [created] = await db
         .insert(shoppingListItems)
@@ -82,7 +109,7 @@ export const shoppingListService = {
           householdId,
           inventoryItemId: input.inventoryItemId ?? null,
           name: input.name.trim(),
-          quantity: input.quantity.toFixed(3),
+          quantity: roundedQty.toFixed(3),
           unit: input.unit.trim(),
           status: "pending",
           notes: input.notes ?? null,
@@ -92,16 +119,34 @@ export const shoppingListService = {
 
       if (!created) throw AppError.internal("Failed to create shopping item");
 
+      let linkedName: string | null = null;
+      if (created.inventoryItemId) {
+        const [inv] = await db
+          .select({ name: inventoryItems.name })
+          .from(inventoryItems)
+          .where(
+            and(
+              eq(inventoryItems.id, created.inventoryItemId),
+              eq(inventoryItems.householdId, householdId)
+            )
+          )
+          .limit(1);
+        linkedName = inv?.name ?? null;
+      }
+
       wsHub.publishToHousehold(householdId, "shopping.item.created", {
         shoppingItemId: created.id,
       });
 
-      return toDTO(created, null);
+      return toDTO(created, linkedName);
     } catch (err: unknown) {
       if (isPgErrorCode(err, "23503")) {
         throw AppError.validation(
           "Linked inventory item does not belong to this household"
         );
+      }
+      if (isPgErrorCode(err, "23514") || isPgErrorCode(err, "22003")) {
+        throw AppError.validation("Invalid shopping item field values");
       }
       throw err;
     }
@@ -125,12 +170,22 @@ export const shoppingListService = {
       "shopping:manage"
     );
 
+    let roundedQty: number | undefined;
+    if (input.quantity !== undefined) {
+      roundedQty = roundQuantity(input.quantity);
+      if (roundedQty < MIN_QUANTITY || roundedQty > MAX_QUANTITY) {
+        throw AppError.validation(
+          `Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`
+        );
+      }
+    }
+
     const [updated] = await db
       .update(shoppingListItems)
       .set({
         ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(input.quantity !== undefined
-          ? { quantity: input.quantity.toFixed(3) }
+        ...(roundedQty !== undefined
+          ? { quantity: roundedQty.toFixed(3) }
           : {}),
         ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
@@ -147,12 +202,27 @@ export const shoppingListService = {
 
     if (!updated) throw AppError.notFound("Shopping list item not found");
 
+    let linkedName: string | null = null;
+    if (updated.inventoryItemId) {
+      const [inv] = await db
+        .select({ name: inventoryItems.name })
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.id, updated.inventoryItemId),
+            eq(inventoryItems.householdId, householdId)
+          )
+        )
+        .limit(1);
+      linkedName = inv?.name ?? null;
+    }
+
     wsHub.publishToHousehold(householdId, "shopping.item.updated", {
       shoppingItemId: updated.id,
       status: updated.status,
     });
 
-    return toDTO(updated, null);
+    return toDTO(updated, linkedName);
   },
 
   async remove(

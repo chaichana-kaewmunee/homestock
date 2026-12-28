@@ -23,7 +23,6 @@ import { getClientIp } from "./middleware/auth";
 import { assertCsrfOrigin } from "./security/csrf";
 import { distributedRateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
-import { getWorkerStats } from "./workers/notification-worker";
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
 
@@ -70,9 +69,21 @@ export function createApp() {
           "max-age=31536000; includeSubDomains";
       }
 
-      // Skip CSRF origin check for health endpoints and WS upgrade
+      // Skip CSRF origin check for health/readiness endpoints and WS upgrade,
+      // while still rate-limiting external monitoring probes (DEF-02).
       const url = new URL(request.url);
-      if (url.pathname.startsWith("/api/")) {
+      if (url.pathname === "/health" || url.pathname === "/ready") {
+        const ip = getClientIp(request, server);
+        const probeMax = Math.max(30, Math.floor(config.rateLimitMax / 2));
+        const probeLimit = await distributedRateLimiter.check(
+          `probe:${ip}`,
+          probeMax,
+          config.rateLimitWindowSeconds
+        );
+        if (!probeLimit.allowed) {
+          throw AppError.rateLimited();
+        }
+      } else if (url.pathname.startsWith("/api/")) {
         const contentLengthHeader = request.headers.get("content-length");
         if (contentLengthHeader) {
           const parsedLength = Number(contentLengthHeader);
@@ -132,20 +143,17 @@ export function createApp() {
             : "Internal server error"
       );
     })
-    .get("/health", () => ok({ status: "ok", uptime: process.uptime() }))
+    .get("/health", () => ok({ status: "ok" }))
     .get("/ready", async ({ set }) => {
       const dbOk = await checkDatabaseHealth();
       if (!dbOk) {
         set.status = 503;
-        return fail("INTERNAL_SERVER_ERROR", "Database is not ready");
+        return fail("INTERNAL_SERVER_ERROR", "Service unavailable");
       }
-      const redisStatus = config.redisUrl
-        ? (await distributedRateLimiter.isHealthy())
-          ? "connected"
-          : "degraded"
-        : "disabled";
-      const worker = await getWorkerStats().catch(() => null);
-      return ok({ status: "ready", database: "connected", redis: redisStatus, worker });
+      const redisOk = config.redisUrl
+        ? await distributedRateLimiter.isHealthy()
+        : true;
+      return ok({ status: redisOk ? "ready" : "degraded" });
     })
     .use(authRoutes)
     .use(userRoutes)

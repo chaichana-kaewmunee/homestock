@@ -29,6 +29,7 @@ type RedisControlMessage =
       action: "unsubscribe_user";
       userId: string;
       householdId: string;
+      finalEventSerialized?: string;
     }
   | {
       originId: string;
@@ -50,43 +51,66 @@ export class HouseholdWsHub {
   private redisSub: RedisClient | null = null;
 
   async attachRedis(redisUrl: string): Promise<void> {
+    await this.detachRedis();
     const pub = new RedisClient(redisUrl);
     const sub = new RedisClient(redisUrl);
-    await pub.connect();
-    await sub.connect();
 
-    await sub.subscribe(WS_EVENTS_CHANNEL, (message) => {
-      try {
-        const parsed = JSON.parse(message) as RedisEventMessage;
-        if (!parsed || parsed.originId === this.instanceId) return;
-        this.deliverLocal(parsed.householdId, parsed.serialized, parsed.targetUserId);
-      } catch (err: unknown) {
-        logger.warn("Failed to process Redis WS event message", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    });
+    try {
+      await pub.connect();
+      await sub.connect();
 
-    await sub.subscribe(WS_CONTROL_CHANNEL, (message) => {
-      try {
-        const parsed = JSON.parse(message) as RedisControlMessage;
-        if (!parsed || parsed.originId === this.instanceId) return;
-        if (parsed.action === "unsubscribe_user") {
-          this.unsubscribeUserFromHouseholdLocal(parsed.userId, parsed.householdId);
-        } else if (parsed.action === "disconnect_session") {
-          this.disconnectSessionLocal(parsed.sessionId);
-        } else if (parsed.action === "disconnect_user") {
-          this.disconnectUserLocal(parsed.userId);
+      await sub.subscribe(WS_EVENTS_CHANNEL, (message) => {
+        try {
+          const parsed = JSON.parse(message) as RedisEventMessage;
+          if (!parsed || parsed.originId === this.instanceId) return;
+          this.deliverLocal(parsed.householdId, parsed.serialized, parsed.targetUserId);
+        } catch (err: unknown) {
+          logger.warn("Failed to process Redis WS event message", {
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
-      } catch (err: unknown) {
-        logger.warn("Failed to process Redis WS control message", {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    });
+      });
 
-    this.redisPub = pub;
-    this.redisSub = sub;
+      await sub.subscribe(WS_CONTROL_CHANNEL, (message) => {
+        try {
+          const parsed = JSON.parse(message) as RedisControlMessage;
+          if (!parsed || parsed.originId === this.instanceId) return;
+          if (parsed.action === "unsubscribe_user") {
+            if (parsed.finalEventSerialized) {
+              this.deliverLocal(
+                parsed.householdId,
+                parsed.finalEventSerialized,
+                parsed.userId
+              );
+            }
+            this.unsubscribeUserFromHouseholdLocal(parsed.userId, parsed.householdId);
+          } else if (parsed.action === "disconnect_session") {
+            this.disconnectSessionLocal(parsed.sessionId);
+          } else if (parsed.action === "disconnect_user") {
+            this.disconnectUserLocal(parsed.userId);
+          }
+        } catch (err: unknown) {
+          logger.warn("Failed to process Redis WS control message", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      });
+
+      this.redisPub = pub;
+      this.redisSub = sub;
+    } catch (err: unknown) {
+      try {
+        sub.close();
+      } catch {
+        // Ignore cleanup failure
+      }
+      try {
+        pub.close();
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    }
   }
 
   async detachRedis(): Promise<void> {
@@ -178,13 +202,32 @@ export class HouseholdWsHub {
     return removed;
   }
 
-  unsubscribeUserFromHousehold(userId: string, householdId: string): number {
+  unsubscribeUserFromHousehold<TPayload extends Record<string, unknown>>(
+    userId: string,
+    householdId: string,
+    finalEvent?: { event: WsEventType; payload: TPayload }
+  ): number {
+    let finalEventSerialized: string | undefined;
+    if (finalEvent) {
+      const envelope: WsEventEnvelope<TPayload> = {
+        event: finalEvent.event,
+        eventId: randomUUID(),
+        householdId,
+        occurredAt: new Date().toISOString(),
+        payload: finalEvent.payload,
+      };
+      finalEventSerialized = JSON.stringify(envelope);
+      // Deliver final notification BEFORE unsubscribing locally to preserve ordering (DR-04)
+      this.deliverLocal(householdId, finalEventSerialized, userId);
+    }
+
     const removed = this.unsubscribeUserFromHouseholdLocal(userId, householdId);
     this.publishControl({
       originId: this.instanceId,
       action: "unsubscribe_user",
       userId,
       householdId,
+      ...(finalEventSerialized ? { finalEventSerialized } : {}),
     });
     return removed;
   }

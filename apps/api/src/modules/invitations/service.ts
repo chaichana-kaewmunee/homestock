@@ -1,7 +1,7 @@
-import { and, desc, eq, gt, isNull } from "drizzle-orm";
+import { and, count, desc, eq, gt, isNull } from "drizzle-orm";
 import type { InvitationDTO } from "@homestock/shared";
 import { db } from "../../db/client";
-import { householdMembers, invitations } from "../../db/schema/index";
+import { householdMembers, invitations, users } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
 import { authorizationService } from "../../security/authorization";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
@@ -28,20 +28,37 @@ function toInvitationDTO(row: typeof invitations.$inferSelect): InvitationDTO {
 }
 
 export const invitationService = {
-  async list(householdId: string, actorUserId: string): Promise<InvitationDTO[]> {
+  async list(
+    householdId: string,
+    actorUserId: string,
+    page = 1,
+    pageSize = 50
+  ): Promise<{ items: InvitationDTO[]; total: number }> {
     await authorizationService.requirePermission(
       householdId,
       actorUserId,
       "members:invite"
     );
 
+    const offset = (page - 1) * pageSize;
+
+    const [totalRow] = await db
+      .select({ total: count() })
+      .from(invitations)
+      .where(eq(invitations.householdId, householdId));
+
     const rows = await db
       .select()
       .from(invitations)
       .where(eq(invitations.householdId, householdId))
-      .orderBy(desc(invitations.createdAt));
+      .orderBy(desc(invitations.createdAt))
+      .limit(pageSize)
+      .offset(offset);
 
-    return rows.map(toInvitationDTO);
+    return {
+      total: Number(totalRow?.total ?? 0),
+      items: rows.map(toInvitationDTO),
+    };
   },
 
   async create(
@@ -65,10 +82,27 @@ export const invitationService = {
       throw AppError.rateLimited("Invitation limit reached; please try again later");
     }
 
+    const invitedEmail = input.invitedEmail.trim().toLowerCase();
+
+    const [existingMember] = await db
+      .select({ id: householdMembers.id })
+      .from(householdMembers)
+      .innerJoin(users, eq(householdMembers.userId, users.id))
+      .where(
+        and(
+          eq(householdMembers.householdId, householdId),
+          eq(users.email, invitedEmail)
+        )
+      )
+      .limit(1);
+
+    if (existingMember) {
+      throw AppError.conflict("User is already a member of this household");
+    }
+
     const rawToken = generateOpaqueToken(32);
     const tokenHash = sha256Hex(rawToken);
     const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000);
-    const invitedEmail = input.invitedEmail.trim().toLowerCase();
 
     const [created] = await db
       .insert(invitations)
@@ -159,6 +193,7 @@ export const invitationService = {
         .select()
         .from(invitations)
         .where(eq(invitations.tokenHash, tokenHash))
+        .for("update")
         .limit(1);
 
       if (!candidate) {
@@ -193,6 +228,21 @@ export const invitationService = {
         );
       }
 
+      const [alreadyMember] = await tx
+        .select({ id: householdMembers.id })
+        .from(householdMembers)
+        .where(
+          and(
+            eq(householdMembers.householdId, candidate.householdId),
+            eq(householdMembers.userId, user.id)
+          )
+        )
+        .limit(1);
+
+      if (alreadyMember) {
+        throw AppError.conflict("You are already a member of this household");
+      }
+
       // Atomic single-use claim prevents concurrent double-accept race conditions
       const [claimed] = await tx
         .update(invitations)
@@ -215,14 +265,19 @@ export const invitationService = {
         );
       }
 
-      await tx
+      const [insertedMember] = await tx
         .insert(householdMembers)
         .values({
           householdId: claimed.householdId,
           userId: user.id,
           role: claimed.role,
         })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ id: householdMembers.id });
+
+      if (!insertedMember) {
+        throw AppError.conflict("You are already a member of this household");
+      }
 
       return claimed;
     });

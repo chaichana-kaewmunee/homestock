@@ -23,10 +23,12 @@ interface AppContextValue {
   activeHousehold: HouseholdDTO | null;
   wsStatus: WsStatus;
   lastWsEvent: WsEventEnvelope | null;
+  notificationsRevision: number;
   setUser: (user: UserDTO | null) => void;
   selectHousehold: (householdId: string) => void;
   refreshSession: () => Promise<void>;
   refreshHouseholds: () => Promise<HouseholdDTO[]>;
+  notifyReadStateChanged: () => void;
   logout: () => Promise<void>;
 }
 
@@ -46,9 +48,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   });
   const [wsStatus, setWsStatus] = useState<WsStatus>("disconnected");
   const [lastWsEvent, setLastWsEvent] = useState<WsEventEnvelope | null>(null);
+  const [notificationsRevision, setNotificationsRevision] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
+  const ws4001RetriesRef = useRef(0);
+
+  const notifyReadStateChanged = useCallback(() => {
+    setNotificationsRevision((r) => r + 1);
+  }, []);
 
   const selectHousehold = useCallback((householdId: string) => {
     setActiveHouseholdId(householdId);
@@ -129,6 +137,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ws.onopen = () => {
         if (cancelled) return;
         reconnectAttemptRef.current = 0;
+        ws4001RetriesRef.current = 0;
         setWsStatus("connected");
         ws.send(
           JSON.stringify({
@@ -143,15 +152,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
           const parsed = JSON.parse(String(event.data)) as WsEventEnvelope;
           if (parsed?.event) {
             setLastWsEvent(parsed);
+            if (parsed.event === "household.member.updated") {
+              void refreshHouseholds().catch(() => {
+                // Handled on next authenticated request if session also ended
+              });
+            }
           }
         } catch {
           // Ignore malformed message
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (cancelled) return;
         setWsStatus("disconnected");
+        // Close code 4001 indicates server-side session revocation or rotation.
+        // Re-verify /api/auth/me silently (no full-page authLoading flash) and cap
+        // retries so a proxy/WS mismatch cannot loop indefinitely (DR-03).
+        if (event.code === 4001) {
+          if (ws4001RetriesRef.current >= 2) {
+            return;
+          }
+          ws4001RetriesRef.current += 1;
+          void apiRequest<{ user: UserDTO }>("/api/auth/me")
+            .then((res) => {
+              if (cancelled) return;
+              setUser(res.data.user);
+              return refreshHouseholds();
+            })
+            .catch(() => {
+              if (cancelled) return;
+              setUser(null);
+              setHouseholds([]);
+            });
+          return;
+        }
         const attempt = reconnectAttemptRef.current;
         reconnectAttemptRef.current = Math.min(attempt + 1, 6);
         const delayMs = Math.min(1000 * 2 ** attempt, 30_000);
@@ -176,7 +211,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         wsRef.current = null;
       }
     };
-  }, [user, activeHouseholdId]);
+  }, [user, activeHouseholdId, refreshHouseholds]);
 
   const activeHousehold =
     households.find((h) => h.id === activeHouseholdId) ?? null;
@@ -190,10 +225,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         activeHousehold,
         wsStatus,
         lastWsEvent,
+        notificationsRevision,
         setUser,
         selectHousehold,
         refreshSession,
         refreshHouseholds,
+        notifyReadStateChanged,
         logout,
       }}
     >

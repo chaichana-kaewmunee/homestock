@@ -109,7 +109,12 @@ export function parseSessionCookie(cookieHeader: string | null): string | null {
     const key = pair.slice(0, idx).trim();
     if (key === config.cookieName) {
       const value = pair.slice(idx + 1).trim();
-      return value ? decodeURIComponent(value) : null;
+      if (!value) return null;
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
     }
   }
   return null;

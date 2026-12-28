@@ -28,6 +28,9 @@ return {current, pttl}
 
 export class SlidingWindowRateLimiter {
   private readonly buckets = new Map<string, Bucket>();
+  private lastPruneAtMs = 0;
+
+  constructor(private readonly maxBuckets = 10_000) {}
 
   check(key: string, maxRequests: number, windowSeconds: number): RateLimitResult {
     const now = Date.now();
@@ -35,11 +38,22 @@ export class SlidingWindowRateLimiter {
     const existing = this.buckets.get(key);
 
     if (!existing || existing.resetAtMs <= now) {
+      if (existing) {
+        this.buckets.delete(key);
+      } else if (this.buckets.size >= this.maxBuckets) {
+        if (now - this.lastPruneAtMs >= 1000) {
+          this.lastPruneAtMs = now;
+          this.prune(now);
+        }
+        if (this.buckets.size >= this.maxBuckets) {
+          const oldestKey = this.buckets.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.buckets.delete(oldestKey);
+          }
+        }
+      }
       const resetAtMs = now + windowMs;
       this.buckets.set(key, { count: 1, resetAtMs });
-      if (this.buckets.size > 10_000) {
-        this.prune(now);
-      }
       return { allowed: true, remaining: maxRequests - 1, resetAtMs };
     }
 
@@ -57,6 +71,11 @@ export class SlidingWindowRateLimiter {
 
   reset(): void {
     this.buckets.clear();
+    this.lastPruneAtMs = 0;
+  }
+
+  getBucketCount(): number {
+    return this.buckets.size;
   }
 
   private prune(now: number): void {
@@ -76,10 +95,20 @@ export class DistributedRateLimiter {
   constructor(private readonly keyPrefix = "homestock:rl:") {}
 
   async connect(redisUrl: string): Promise<void> {
+    await this.close();
     const client = new RedisClient(redisUrl);
-    await client.connect();
-    this.client = client;
-    this.warnedFallback = false;
+    try {
+      await client.connect();
+      this.client = client;
+      this.warnedFallback = false;
+    } catch (err: unknown) {
+      try {
+        client.close();
+      } catch {
+        // Ignore close error on failed connection
+      }
+      throw err;
+    }
   }
 
   async close(): Promise<void> {

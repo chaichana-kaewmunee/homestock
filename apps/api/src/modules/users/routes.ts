@@ -1,12 +1,15 @@
 import { Elysia } from "elysia";
 import { changePasswordSchema, updateProfileSchema } from "@homestock/shared";
+import { config } from "../../config/env";
 import { AppError } from "../../lib/errors";
 import { ok } from "../../lib/response";
 import {
   buildSessionSetCookie,
+  getClientIp,
   getRequestMeta,
   requireAuth,
 } from "../../middleware/auth";
+import { distributedRateLimiter } from "../../security/rate-limiter";
 import { userService } from "./service";
 
 export const userRoutes = new Elysia({ prefix: "/api/users", tags: ["Users"] })
@@ -35,6 +38,23 @@ export const userRoutes = new Elysia({ prefix: "/api/users", tags: ["Users"] })
   })
   .post("/me/password", async ({ body, request, set, server }) => {
     const auth = await requireAuth(request);
+    const clientIp = getClientIp(request, server);
+    const [userLimit, ipLimit] = await Promise.all([
+      distributedRateLimiter.check(
+        `auth:password:user:${auth.user.id}`,
+        config.authRateLimitMax,
+        config.rateLimitWindowSeconds
+      ),
+      distributedRateLimiter.check(
+        `auth:password:ip:${clientIp}`,
+        config.authRateLimitMax,
+        config.rateLimitWindowSeconds
+      ),
+    ]);
+    if (!userLimit.allowed || !ipLimit.allowed) {
+      throw AppError.rateLimited();
+    }
+
     const parsed = changePasswordSchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(
