@@ -99,6 +99,7 @@ export const households = pgTable(
     name: varchar("name", { length: 120 }).notNull(),
     timezone: varchar("timezone", { length: 64 }).notNull().default("Asia/Bangkok"),
     expiringSoonDays: integer("expiring_soon_days").notNull().default(7),
+    version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -176,6 +177,7 @@ export const categories = pgTable(
     name: varchar("name", { length: 80 }).notNull(),
     color: varchar("color", { length: 7 }).notNull().default("#10b981"),
     icon: varchar("icon", { length: 40 }).notNull().default("package"),
+    version: integer("version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -205,6 +207,7 @@ export const inventoryItems = pgTable(
     purchaseDate: date("purchase_date"),
     expiryDate: date("expiry_date"),
     notes: text("notes"),
+    version: integer("version").notNull().default(1),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
@@ -431,6 +434,7 @@ export const shoppingListItems = pgTable(
     unit: varchar("unit", { length: 40 }).notNull().default("pcs"),
     status: shoppingItemStatusEnum("status").notNull().default("pending"),
     notes: text("notes"),
+    version: integer("version").notNull().default(1),
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
     }),
@@ -477,5 +481,37 @@ export const auditLogs = pgTable(
     index("audit_logs_household_created_idx").on(table.householdId, table.createdAt),
     index("audit_logs_actor_created_idx").on(table.actorUserId, table.createdAt),
     index("audit_logs_action_idx").on(table.action),
+  ]
+);
+
+// 15. idempotency_keys (prevents duplicate mutations on network retries — CW-01)
+export const idempotencyKeys = pgTable(
+  "idempotency_keys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => households.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull(),
+    method: varchar("method", { length: 10 }).notNull(),
+    path: varchar("path", { length: 255 }).notNull(),
+    requestHash: text("request_hash").notNull(),
+    statusCode: integer("status_code").notNull(),
+    responseBody: jsonb("response_body")
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("idempotency_keys_scope_key_unique").on(
+      table.householdId,
+      table.userId,
+      table.idempotencyKey
+    ),
+    index("idempotency_keys_expires_at_idx").on(table.expiresAt),
   ]
 );

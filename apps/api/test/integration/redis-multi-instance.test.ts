@@ -183,4 +183,28 @@ describe.skipIf(!redisAvailable)("Redis Multi-Instance Scaling", () => {
     expect(JSON.parse(receivedRemoved[0]!).payload.removed).toBe(true);
     expect(hubB.getSubscriberCount("hh-dr04")).toBe(0);
   });
+
+  it("CW-04: evictHousehold unsubscribes all remote sockets for a deleted household", async () => {
+    hubB.register({
+      id: "b-del-1",
+      userId: "del-u1",
+      subscribedHouseholds: new Set(),
+      send: () => {},
+      close: () => {},
+    });
+    hubB.register({
+      id: "b-del-2",
+      userId: "del-u2",
+      subscribedHouseholds: new Set(),
+      send: () => {},
+      close: () => {},
+    });
+    hubB.subscribe("b-del-1", "hh-deleted");
+    hubB.subscribe("b-del-2", "hh-deleted");
+
+    hubA.evictHousehold("hh-deleted");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(hubB.getSubscriberCount("hh-deleted")).toBe(0);
+  });
 });

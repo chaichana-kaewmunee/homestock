@@ -17,23 +17,33 @@ export interface AuditLogInput {
   userAgent?: string | null;
 }
 
+type DbExecutor = Pick<typeof db, "insert">;
+
 export const auditLogService = {
-  async record(input: AuditLogInput): Promise<void> {
+  async record(input: AuditLogInput, tx?: DbExecutor): Promise<void> {
+    const sanitized = (redactSecrets(input.metadata ?? {}) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const row = {
+      householdId: input.householdId ?? null,
+      actorUserId: input.actorUserId ?? null,
+      action: input.action,
+      resourceType: input.resourceType,
+      resourceId: input.resourceId ?? null,
+      metadata: sanitized,
+      ipAddress: input.ipAddress ?? null,
+      userAgent: input.userAgent ?? null,
+    };
+
+    if (tx) {
+      // Transactional mode (CW-05): propagate DB errors so the mutation rolls back cleanly.
+      await tx.insert(auditLogs).values(row);
+      return;
+    }
+
     try {
-      const sanitized = (redactSecrets(input.metadata ?? {}) ?? {}) as Record<
-        string,
-        unknown
-      >;
-      await db.insert(auditLogs).values({
-        householdId: input.householdId ?? null,
-        actorUserId: input.actorUserId ?? null,
-        action: input.action,
-        resourceType: input.resourceType,
-        resourceId: input.resourceId ?? null,
-        metadata: sanitized,
-        ipAddress: input.ipAddress ?? null,
-        userAgent: input.userAgent ?? null,
-      });
+      await db.insert(auditLogs).values(row);
     } catch (err: unknown) {
       logger.error("Failed to persist audit log", {
         action: input.action,

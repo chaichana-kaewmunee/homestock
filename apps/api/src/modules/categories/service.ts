@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { CategoryDTO } from "@homestock/shared";
 import { db } from "../../db/client";
 import { categories } from "../../db/schema/index";
@@ -19,6 +19,7 @@ function toCategoryDTO(row: typeof categories.$inferSelect): CategoryDTO {
     name: row.name,
     color: row.color,
     icon: row.icon,
+    version: row.version,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -94,7 +95,7 @@ export const categoryService = {
     householdId: string,
     categoryId: string,
     userId: string,
-    input: { name?: string; color?: string; icon?: string },
+    input: { name?: string; color?: string; icon?: string; version?: number },
     meta: RequestMeta
   ): Promise<CategoryDTO> {
     await authorizationService.requirePermission(
@@ -110,17 +111,43 @@ export const categoryService = {
           ...(input.name !== undefined ? { name: input.name.trim() } : {}),
           ...(input.color !== undefined ? { color: input.color } : {}),
           ...(input.icon !== undefined ? { icon: input.icon.trim() } : {}),
+          version: sql`${categories.version} + 1`,
           updatedAt: new Date(),
         })
         .where(
-          and(
-            eq(categories.id, categoryId),
-            eq(categories.householdId, householdId)
-          )
+          input.version !== undefined
+            ? and(
+                eq(categories.id, categoryId),
+                eq(categories.householdId, householdId),
+                eq(categories.version, input.version)
+              )
+            : and(
+                eq(categories.id, categoryId),
+                eq(categories.householdId, householdId)
+              )
         )
         .returning();
 
-      if (!updated) throw AppError.notFound("Category not found");
+      if (!updated) {
+        if (input.version !== undefined) {
+          const [exists] = await db
+            .select({ id: categories.id })
+            .from(categories)
+            .where(
+              and(
+                eq(categories.id, categoryId),
+                eq(categories.householdId, householdId)
+              )
+            )
+            .limit(1);
+          if (exists) {
+            throw AppError.conflict(
+              "Category was modified by another user; please refresh and retry"
+            );
+          }
+        }
+        throw AppError.notFound("Category not found");
+      }
 
       await auditLogService.record({
         householdId,

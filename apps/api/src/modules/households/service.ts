@@ -1,4 +1,4 @@
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import type {
   HouseholdDTO,
   HouseholdMemberDTO,
@@ -29,6 +29,7 @@ export const householdService = {
         timezone: households.timezone,
         expiringSoonDays: households.expiringSoonDays,
         role: householdMembers.role,
+        version: households.version,
         createdAt: households.createdAt,
         updatedAt: households.updatedAt,
       })
@@ -42,6 +43,7 @@ export const householdService = {
       timezone: r.timezone,
       expiringSoonDays: r.expiringSoonDays,
       role: r.role,
+      version: r.version,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     }));
@@ -69,6 +71,7 @@ export const householdService = {
       timezone: row.timezone,
       expiringSoonDays: row.expiringSoonDays,
       role: membership.role,
+      version: row.version,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -128,7 +131,12 @@ export const householdService = {
   async update(
     householdId: string,
     userId: string,
-    input: { name?: string; timezone?: string; expiringSoonDays?: number },
+    input: {
+      name?: string;
+      timezone?: string;
+      expiringSoonDays?: number;
+      version?: number;
+    },
     meta: RequestMeta
   ): Promise<HouseholdDTO> {
     const membership = await authorizationService.requirePermission(
@@ -137,32 +145,59 @@ export const householdService = {
       "household:update"
     );
 
-    const [updated] = await db
-      .update(households)
-      .set({
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
-        ...(input.expiringSoonDays !== undefined
-          ? { expiringSoonDays: input.expiringSoonDays }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(households.id, householdId))
-      .returning();
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(households)
+        .set({
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+          ...(input.expiringSoonDays !== undefined
+            ? { expiringSoonDays: input.expiringSoonDays }
+            : {}),
+          version: sql`${households.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          input.version !== undefined
+            ? and(
+                eq(households.id, householdId),
+                eq(households.version, input.version)
+              )
+            : eq(households.id, householdId)
+        )
+        .returning();
 
-    if (!updated) {
-      throw AppError.notFound("Household not found");
-    }
+      if (!row) {
+        if (input.version !== undefined) {
+          const [exists] = await tx
+            .select({ id: households.id })
+            .from(households)
+            .where(eq(households.id, householdId))
+            .limit(1);
+          if (exists) {
+            throw AppError.conflict(
+              "Household was modified by another user; please refresh and retry"
+            );
+          }
+        }
+        throw AppError.notFound("Household not found");
+      }
 
-    await auditLogService.record({
-      householdId,
-      actorUserId: userId,
-      action: "household.updated",
-      resourceType: "household",
-      resourceId: householdId,
-      metadata: input,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId: userId,
+          action: "household.updated",
+          resourceType: "household",
+          resourceId: householdId,
+          metadata: input,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
+
+      return row;
     });
 
     return {
@@ -171,6 +206,7 @@ export const householdService = {
       timezone: updated.timezone,
       expiringSoonDays: updated.expiringSoonDays,
       role: membership.role,
+      version: updated.version,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
@@ -181,23 +217,60 @@ export const householdService = {
     userId: string,
     meta: RequestMeta
   ): Promise<void> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "household:delete"
-    );
+    await db.transaction(async (tx) => {
+      // Serialize delete with concurrent membership mutations and re-verify owner role (CW-04)
+      const [lockedHousehold] = await tx
+        .select({ id: households.id })
+        .from(households)
+        .where(eq(households.id, householdId))
+        .for("update")
+        .limit(1);
 
-    await auditLogService.record({
-      householdId,
-      actorUserId: userId,
-      action: "household.deleted",
-      resourceType: "household",
-      resourceId: householdId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      if (!lockedHousehold) {
+        throw AppError.notFound("Household not found");
+      }
+
+      const [freshActor] = await tx
+        .select({ role: householdMembers.role })
+        .from(householdMembers)
+        .innerJoin(users, eq(householdMembers.userId, users.id))
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, userId),
+            eq(users.isActive, true)
+          )
+        )
+        .limit(1);
+
+      if (!freshActor) {
+        throw AppError.notFound("Household not found");
+      }
+      if (!hasPermission(freshActor.role, "household:delete")) {
+        throw AppError.forbidden();
+      }
+
+      // Record audit log transactionally with householdId=null so FK ON DELETE SET NULL
+      // doesn't mutate it post-insert; resourceId retains the deleted household ID (CW-04, CW-05).
+      await auditLogService.record(
+        {
+          householdId: null,
+          actorUserId: userId,
+          action: "household.deleted",
+          resourceType: "household",
+          resourceId: householdId,
+          metadata: { deletedHouseholdId: householdId },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
+
+      await tx.delete(households).where(eq(households.id, householdId));
     });
 
-    await db.delete(households).where(eq(households.id, householdId));
+    // Evict all WebSocket subscribers from the deleted household across replicas (CW-04)
+    wsHub.evictHousehold(householdId);
   },
 
   async listMembers(
@@ -338,18 +411,21 @@ export const householdService = {
         throw AppError.notFound("Member not found");
       }
 
-      return { previousRole: target.role, member: memberRow };
-    });
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId,
+          action: "household.member_role_changed",
+          resourceType: "household_member",
+          resourceId: targetUserId,
+          metadata: { previousRole: target.role, newRole },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
 
-    await auditLogService.record({
-      householdId,
-      actorUserId,
-      action: "household.member_role_changed",
-      resourceType: "household_member",
-      resourceId: targetUserId,
-      metadata: { previousRole: updated.previousRole, newRole },
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      return { previousRole: target.role, member: memberRow };
     });
 
     wsHub.publishToHousehold(householdId, "household.member.updated", {
@@ -452,6 +528,19 @@ export const householdService = {
             eq(householdMembers.userId, targetUserId)
           )
         );
+
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId,
+          action: isSelfLeave ? "household.member_left" : "household.member_removed",
+          resourceType: "household_member",
+          resourceId: targetUserId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
     });
 
     // Deliver targeted removal event atomically with unsubscribe on the same control
@@ -459,16 +548,6 @@ export const householdService = {
     wsHub.unsubscribeUserFromHousehold(targetUserId, householdId, {
       event: "household.member.updated",
       payload: { userId: targetUserId, removed: true },
-    });
-
-    await auditLogService.record({
-      householdId,
-      actorUserId,
-      action: isSelfLeave ? "household.member_left" : "household.member_removed",
-      resourceType: "household_member",
-      resourceId: targetUserId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
     });
 
     wsHub.publishToHousehold(householdId, "household.member.updated", {

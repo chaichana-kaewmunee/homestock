@@ -474,4 +474,23 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(ciText).toContain("homestock-ci-redis");
     expect(ciText).toContain("REDIS_URL:");
   });
+
+  it("CW-08: fails fast in production when REQUIRE_REDIS=true and REDIS_URL is missing", () => {
+    const proc = Bun.spawnSync(
+      ["bun", "-e", "import './src/config/env.ts'"],
+      {
+        cwd: `${import.meta.dir}/../..`,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
+          SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+          COOKIE_SECURE: "true",
+          REQUIRE_REDIS: "true",
+          REDIS_URL: "",
+        },
+      }
+    );
+    expect(proc.exitCode).not.toBe(0);
+  });
 });

@@ -9,6 +9,7 @@ import {
   type ShoppingItemStatus,
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
+import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { requireAuth } from "../../middleware/auth";
 import { shoppingListService } from "./service";
@@ -65,13 +66,24 @@ export const shoppingListRoutes = new Elysia({
         }))
       );
     }
-    const created = await shoppingListService.create(
+    const result = await withIdempotency({
+      request,
       householdId,
-      auth.user.id,
-      parsed.data
-    );
-    set.status = 201;
-    return ok(created);
+      userId: auth.user.id,
+      payload: parsed.data,
+      statusCode: 201,
+      execute: async () =>
+        ok(
+          await shoppingListService.create(
+            householdId,
+            auth.user.id,
+            parsed.data
+          )
+        ),
+    });
+    set.status = result.statusCode;
+    if (result.replayed) set.headers["X-Idempotent-Replay"] = "true";
+    return result.body;
   })
   .patch("/:itemId", async ({ params, body, request }) => {
     const auth = await requireAuth(request);

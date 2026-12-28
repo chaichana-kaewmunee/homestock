@@ -40,6 +40,11 @@ type RedisControlMessage =
       originId: string;
       action: "disconnect_user";
       userId: string;
+    }
+  | {
+      originId: string;
+      action: "evict_household";
+      householdId: string;
     };
 
 export class HouseholdWsHub {
@@ -88,6 +93,8 @@ export class HouseholdWsHub {
             this.disconnectSessionLocal(parsed.sessionId);
           } else if (parsed.action === "disconnect_user") {
             this.disconnectUserLocal(parsed.userId);
+          } else if (parsed.action === "evict_household") {
+            this.evictHouseholdLocal(parsed.householdId);
           }
         } catch (err: unknown) {
           logger.warn("Failed to process Redis WS control message", {
@@ -382,6 +389,26 @@ export class HouseholdWsHub {
     }
 
     return localSent;
+  }
+
+  private evictHouseholdLocal(householdId: string): number {
+    const subscribers = this.clientsByHousehold.get(householdId);
+    if (!subscribers) return 0;
+    const ids = Array.from(subscribers);
+    for (const clientId of ids) {
+      this.unsubscribe(clientId, householdId);
+    }
+    return ids.length;
+  }
+
+  evictHousehold(householdId: string): number {
+    const removed = this.evictHouseholdLocal(householdId);
+    this.publishControl({
+      originId: this.instanceId,
+      action: "evict_household",
+      householdId,
+    });
+    return removed;
   }
 
   getSubscriberCount(householdId: string): number {

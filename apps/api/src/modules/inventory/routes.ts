@@ -8,6 +8,7 @@ import {
   uuidSchema,
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
+import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
 import { inventoryService } from "./service";
@@ -69,14 +70,25 @@ export const inventoryRoutes = new Elysia({
         }))
       );
     }
-    const item = await inventoryService.create(
+    const result = await withIdempotency({
+      request,
       householdId,
-      auth.user.id,
-      parsed.data,
-      getRequestMeta(request, server)
-    );
-    set.status = 201;
-    return ok(item);
+      userId: auth.user.id,
+      payload: parsed.data,
+      statusCode: 201,
+      execute: async () =>
+        ok(
+          await inventoryService.create(
+            householdId,
+            auth.user.id,
+            parsed.data,
+            getRequestMeta(request, server)
+          )
+        ),
+    });
+    set.status = result.statusCode;
+    if (result.replayed) set.headers["X-Idempotent-Replay"] = "true";
+    return result.body;
   })
   .get("/:itemId", async ({ params, request }) => {
     const auth = await requireAuth(request);
@@ -112,7 +124,7 @@ export const inventoryRoutes = new Elysia({
     );
     return ok(item);
   })
-  .post("/:itemId/adjust", async ({ params, body, request, server }) => {
+  .post("/:itemId/adjust", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -126,23 +138,34 @@ export const inventoryRoutes = new Elysia({
         }))
       );
     }
-    const item = await inventoryService.adjustQuantity(
+    const result = await withIdempotency({
+      request,
       householdId,
-      itemId,
-      auth.user.id,
-      {
-        movementType: parsed.data.movementType as Exclude<
-          typeof parsed.data.movementType,
-          "initial_stock"
-        >,
-        quantityChange: parsed.data.quantityChange,
-        reason: parsed.data.reason,
-      },
-      getRequestMeta(request, server)
-    );
-    return ok(item);
+      userId: auth.user.id,
+      payload: parsed.data,
+      statusCode: 200,
+      execute: async () =>
+        ok(
+          await inventoryService.adjustQuantity(
+            householdId,
+            itemId,
+            auth.user.id,
+            {
+              movementType: parsed.data.movementType as Exclude<
+                typeof parsed.data.movementType,
+                "initial_stock"
+              >,
+              quantityChange: parsed.data.quantityChange,
+              reason: parsed.data.reason,
+            },
+            getRequestMeta(request, server)
+          )
+        ),
+    });
+    if (result.replayed) set.headers["X-Idempotent-Replay"] = "true";
+    return result.body;
   })
-  .post("/:itemId/consume", async ({ params, body, request, server }) => {
+  .post("/:itemId/consume", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
@@ -156,18 +179,29 @@ export const inventoryRoutes = new Elysia({
         }))
       );
     }
-    const item = await inventoryService.adjustQuantity(
+    const result = await withIdempotency({
+      request,
       householdId,
-      itemId,
-      auth.user.id,
-      {
-        movementType: "consumption",
-        quantityChange: -parsed.data.quantity,
-        reason: parsed.data.reason ?? "Consumed",
-      },
-      getRequestMeta(request, server)
-    );
-    return ok(item);
+      userId: auth.user.id,
+      payload: parsed.data,
+      statusCode: 200,
+      execute: async () =>
+        ok(
+          await inventoryService.adjustQuantity(
+            householdId,
+            itemId,
+            auth.user.id,
+            {
+              movementType: "consumption",
+              quantityChange: -parsed.data.quantity,
+              reason: parsed.data.reason ?? "Consumed",
+            },
+            getRequestMeta(request, server)
+          )
+        ),
+    });
+    if (result.replayed) set.headers["X-Idempotent-Replay"] = "true";
+    return result.body;
   })
   .delete("/:itemId", async ({ params, request, server }) => {
     const auth = await requireAuth(request);

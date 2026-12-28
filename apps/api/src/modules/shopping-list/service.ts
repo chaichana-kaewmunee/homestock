@@ -1,4 +1,4 @@
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import {
   MAX_QUANTITY,
   MIN_QUANTITY,
@@ -26,6 +26,7 @@ function toDTO(
     unit: row.unit,
     status: row.status,
     notes: row.notes,
+    version: row.version,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -162,6 +163,7 @@ export const shoppingListService = {
       unit?: string;
       status?: ShoppingItemStatus;
       notes?: string | null;
+      version?: number;
     }
   ): Promise<ShoppingItemDTO> {
     await authorizationService.requirePermission(
@@ -190,17 +192,43 @@ export const shoppingListService = {
         ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
         ...(input.status !== undefined ? { status: input.status } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        version: sql`${shoppingListItems.version} + 1`,
         updatedAt: new Date(),
       })
       .where(
-        and(
-          eq(shoppingListItems.id, itemId),
-          eq(shoppingListItems.householdId, householdId)
-        )
+        input.version !== undefined
+          ? and(
+              eq(shoppingListItems.id, itemId),
+              eq(shoppingListItems.householdId, householdId),
+              eq(shoppingListItems.version, input.version)
+            )
+          : and(
+              eq(shoppingListItems.id, itemId),
+              eq(shoppingListItems.householdId, householdId)
+            )
       )
       .returning();
 
-    if (!updated) throw AppError.notFound("Shopping list item not found");
+    if (!updated) {
+      if (input.version !== undefined) {
+        const [exists] = await db
+          .select({ id: shoppingListItems.id })
+          .from(shoppingListItems)
+          .where(
+            and(
+              eq(shoppingListItems.id, itemId),
+              eq(shoppingListItems.householdId, householdId)
+            )
+          )
+          .limit(1);
+        if (exists) {
+          throw AppError.conflict(
+            "Shopping item was modified by another user; please refresh and retry"
+          );
+        }
+      }
+      throw AppError.notFound("Shopping list item not found");
+    }
 
     let linkedName: string | null = null;
     if (updated.inventoryItemId) {

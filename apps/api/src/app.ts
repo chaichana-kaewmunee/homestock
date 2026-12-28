@@ -25,6 +25,7 @@ import { distributedRateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
+const requestIds = new WeakMap<Request, string>();
 
 export function createApp() {
   const baseApp = new Elysia({
@@ -57,6 +58,7 @@ export function createApp() {
   return appWithDocs
     .onRequest(async ({ request, set, server }) => {
       const requestId = request.headers.get("x-request-id") ?? randomUUID();
+      requestIds.set(request, requestId);
       set.headers["X-Request-Id"] = requestId;
       set.headers["X-Content-Type-Options"] = "nosniff";
       set.headers["X-Frame-Options"] = "DENY";
@@ -110,7 +112,8 @@ export function createApp() {
       }
     })
     .onError(({ code, error, set, request }) => {
-      const requestId = request.headers.get("x-request-id") ?? "unknown";
+      const requestId =
+        requestIds.get(request) ?? request.headers.get("x-request-id") ?? "unknown";
       if (error instanceof AppError) {
         set.status = error.statusCode;
         return fail(error.code, error.message, error.details);

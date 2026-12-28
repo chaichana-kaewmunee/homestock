@@ -43,6 +43,10 @@ if (config.redisUrl) {
 
   // Keep retrying in the background if Redis was unavailable at startup
   if (!connected) {
+    if (config.requireRedis) {
+      logger.error("REQUIRE_REDIS=true and Redis is unreachable; aborting startup");
+      process.exit(1);
+    }
     logger.warn("Proceeding with in-memory fallback; scheduling Redis reconnect");
     redisReconnectTimer = setInterval(async () => {
       const ok = await connectRedisOnce(redisUrl);
@@ -52,6 +56,10 @@ if (config.redisUrl) {
       }
     }, 15_000);
   }
+} else if (config.isProduction) {
+  logger.error(
+    "Production API started without REDIS_URL; running in single-instance in-memory mode"
+  );
 }
 
 const stopWorker = startNotificationWorker();

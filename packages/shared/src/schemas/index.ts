@@ -99,6 +99,7 @@ export const updateHouseholdSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   timezone: timezoneSchema.optional(),
   expiringSoonDays: z.coerce.number().int().min(1).max(90).optional(),
+  version: z.number().int().min(1).optional(),
 });
 
 export const updateMemberRoleSchema = z.object({
@@ -126,7 +127,9 @@ export const createCategorySchema = z.object({
   icon: z.string().trim().min(1).max(40).default("package"),
 });
 
-export const updateCategorySchema = createCategorySchema.partial();
+export const updateCategorySchema = createCategorySchema.partial().extend({
+  version: z.number().int().min(1).optional(),
+});
 
 // Inventory (NUMERIC(12, 3) supports 0.001..999999999)
 export const MIN_QUANTITY = 0.001;
@@ -179,6 +182,7 @@ export const updateInventoryItemSchema = z
     purchaseDate: dateOnlySchema.nullable().optional(),
     expiryDate: dateOnlySchema.nullable().optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
+    version: z.number().int().min(1).optional(),
   })
   .refine(
     (data) => {
@@ -287,4 +291,5 @@ export const updateShoppingItemSchema = z.object({
   unit: z.string().trim().min(1).max(40).optional(),
   status: z.enum(SHOPPING_ITEM_STATUSES).optional(),
   notes: z.string().trim().max(500).nullable().optional(),
+  version: z.number().int().min(1).optional(),
 });

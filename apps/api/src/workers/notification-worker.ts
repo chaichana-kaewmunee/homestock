@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import {
   calculateExpiryStatus,
   EXPIRY_REMINDER_OFFSETS_DAYS,
@@ -11,6 +11,7 @@ import { db, sqlClient } from "../db/client";
 import {
   householdMembers,
   households,
+  idempotencyKeys,
   inventoryItems,
   notificationJobs,
   notificationPreferences,
@@ -44,71 +45,91 @@ export function resolveExpiringSoonMilestones(expiringSoonDays: number): number[
 }
 
 export async function generateHouseholdNotifications(
-  now: Date = new Date()
+  now: Date = new Date(),
+  householdBatchSize = 100
 ): Promise<{
   createdNotifications: number;
   createdJobs: number;
 }> {
   let createdNotifications = 0;
   let createdJobs = 0;
+  let offset = 0;
 
-  const allHouseholds = await db.select().from(households);
-  if (allHouseholds.length === 0) {
-    return { createdNotifications: 0, createdJobs: 0 };
-  }
+  // Paginate households in bounded batches (CW-06) so worker heap usage stays O(batchSize)
+  // rather than loading the entire database into memory on every tick.
+  while (true) {
+    const batchHouseholds = await db
+      .select()
+      .from(households)
+      .orderBy(asc(households.id))
+      .limit(householdBatchSize)
+      .offset(offset);
 
-  // Batch-load active member preferences and active inventory items across households
-  // in 2 queries instead of 2*H N+1 queries per worker tick (DEF-09).
-  const allMemberPrefs = await db
-    .select({
-      householdId: householdMembers.householdId,
-      userId: householdMembers.userId,
-      expiringSoonEnabled: notificationPreferences.expiringSoonEnabled,
-      expiredEnabled: notificationPreferences.expiredEnabled,
-      lowStockEnabled: notificationPreferences.lowStockEnabled,
-    })
-    .from(householdMembers)
-    .innerJoin(users, eq(householdMembers.userId, users.id))
-    .leftJoin(
-      notificationPreferences,
-      and(
-        eq(notificationPreferences.householdId, householdMembers.householdId),
-        eq(notificationPreferences.userId, householdMembers.userId)
+    if (batchHouseholds.length === 0) break;
+    offset += batchHouseholds.length;
+
+    const batchIds = batchHouseholds.map((h) => h.id);
+
+    const batchMemberPrefs = await db
+      .select({
+        householdId: householdMembers.householdId,
+        userId: householdMembers.userId,
+        expiringSoonEnabled: notificationPreferences.expiringSoonEnabled,
+        expiredEnabled: notificationPreferences.expiredEnabled,
+        lowStockEnabled: notificationPreferences.lowStockEnabled,
+      })
+      .from(householdMembers)
+      .innerJoin(users, eq(householdMembers.userId, users.id))
+      .leftJoin(
+        notificationPreferences,
+        and(
+          eq(notificationPreferences.householdId, householdMembers.householdId),
+          eq(notificationPreferences.userId, householdMembers.userId)
+        )
       )
-    )
-    .where(eq(users.isActive, true));
+      .where(
+        and(
+          inArray(householdMembers.householdId, batchIds),
+          eq(users.isActive, true)
+        )
+      );
 
-  const prefsByHousehold = new Map<
-    string,
-    Array<{
-      userId: string;
-      expiringSoonEnabled: boolean | null;
-      expiredEnabled: boolean | null;
-      lowStockEnabled: boolean | null;
-    }>
-  >();
-  for (const row of allMemberPrefs) {
-    const list = prefsByHousehold.get(row.householdId) ?? [];
-    list.push(row);
-    prefsByHousehold.set(row.householdId, list);
-  }
+    const prefsByHousehold = new Map<
+      string,
+      Array<{
+        userId: string;
+        expiringSoonEnabled: boolean | null;
+        expiredEnabled: boolean | null;
+        lowStockEnabled: boolean | null;
+      }>
+    >();
+    for (const row of batchMemberPrefs) {
+      const list = prefsByHousehold.get(row.householdId) ?? [];
+      list.push(row);
+      prefsByHousehold.set(row.householdId, list);
+    }
 
-  const allActiveItems = await db
-    .select()
-    .from(inventoryItems)
-    .where(isNull(inventoryItems.archivedAt));
+    const batchActiveItems = await db
+      .select()
+      .from(inventoryItems)
+      .where(
+        and(
+          inArray(inventoryItems.householdId, batchIds),
+          isNull(inventoryItems.archivedAt)
+        )
+      );
 
-  const itemsByHousehold = new Map<
-    string,
-    Array<typeof inventoryItems.$inferSelect>
-  >();
-  for (const item of allActiveItems) {
-    const list = itemsByHousehold.get(item.householdId) ?? [];
-    list.push(item);
-    itemsByHousehold.set(item.householdId, list);
-  }
+    const itemsByHousehold = new Map<
+      string,
+      Array<typeof inventoryItems.$inferSelect>
+    >();
+    for (const item of batchActiveItems) {
+      const list = itemsByHousehold.get(item.householdId) ?? [];
+      list.push(item);
+      itemsByHousehold.set(item.householdId, list);
+    }
 
-  for (const household of allHouseholds) {
+    for (const household of batchHouseholds) {
     const todayLocal = getLocalDateString(household.timezone, now);
     const milestones = resolveExpiringSoonMilestones(household.expiringSoonDays);
     const memberPrefs = prefsByHousehold.get(household.id) ?? [];
@@ -229,6 +250,9 @@ export async function generateHouseholdNotifications(
         }
       }
     }
+    }
+
+    if (batchHouseholds.length < householdBatchSize) break;
   }
 
   return { createdNotifications, createdJobs };
@@ -416,6 +440,9 @@ export async function pruneExpiredRecords(now = new Date()): Promise<{
       )
     )
     .returning({ id: notifications.id });
+
+  // Also prune expired idempotency keys (CW-01)
+  await db.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, now));
 
   return {
     deletedSessions: deletedSessions.length,

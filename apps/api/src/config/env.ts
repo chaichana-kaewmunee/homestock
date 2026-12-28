@@ -39,6 +39,10 @@ const envSchema = z.object({
     .transform((v) => v === "true"),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(1).max(10).default(1),
   REDIS_URL: z.string().url().optional(),
+  REQUIRE_REDIS: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
   ENABLE_OPENAPI: z
     .enum(["true", "false"])
     .optional()
@@ -70,6 +74,7 @@ export interface AppConfig {
   trustProxy: boolean;
   trustProxyHops: number;
   redisUrl?: string;
+  requireRedis: boolean;
   enableOpenapi: boolean;
 }
 
@@ -111,6 +116,11 @@ function loadConfig(): AppConfig {
     if (raw.COOKIE_SECURE === false) {
       throw new Error("COOKIE_SECURE cannot be false in production");
     }
+    if (raw.REQUIRE_REDIS && !raw.REDIS_URL) {
+      throw new Error(
+        "REDIS_URL is required when REQUIRE_REDIS=true in production"
+      );
+    }
   }
 
   const databaseUrl =
@@ -149,6 +159,7 @@ function loadConfig(): AppConfig {
     trustProxy: raw.TRUST_PROXY,
     trustProxyHops: raw.TRUST_PROXY_HOPS,
     redisUrl: raw.REDIS_URL,
+    requireRedis: raw.REQUIRE_REDIS,
     enableOpenapi: raw.ENABLE_OPENAPI ?? !isProduction,
   };
 }

@@ -61,6 +61,7 @@ export interface HouseholdDTO {
   timezone: string;
   expiringSoonDays: number;
   role: HouseholdRole;
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -90,6 +91,7 @@ export interface CategoryDTO {
   name: string;
   color: string;
   icon: string;
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -111,6 +113,7 @@ export interface InventoryItemDTO {
   expiryStatus: ExpiryStatus;
   daysUntilExpiry: number | null;
   notes: string | null;
+  version?: number;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -163,6 +166,7 @@ export interface ShoppingItemDTO {
   unit: string;
   status: ShoppingItemStatus;
   notes: string | null;
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }

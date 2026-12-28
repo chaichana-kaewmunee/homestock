@@ -277,4 +277,150 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     expect(hitPasswordRateLimit).toBe(true);
     distributedRateLimiter.resetLocal();
   });
+
+  it("CW-01 & CW-07: replays Idempotency-Key without double stock deduction, rejects mismatched payload (409), and enforces optimistic version lock (409)", async () => {
+    const createKey = `idem-create-${suffix}`;
+    const createRes1 = await app.handle(
+      new Request(`http://localhost:3001/api/households/${householdAId}/inventory`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": createKey,
+          Cookie: cookieA,
+        },
+        body: JSON.stringify({
+          name: `IdemMilk-${suffix}`,
+          location: "Fridge",
+          quantity: 5,
+          unit: "L",
+        }),
+      })
+    );
+    expect(createRes1.status).toBe(201);
+    const createdBody1 = (await createRes1.json()) as {
+      data: { id: string; quantity: number; version: number };
+    };
+    const itemId = createdBody1.data.id;
+    expect(createdBody1.data.version).toBe(1);
+
+    // Retry with same Idempotency-Key & payload -> replayed 201, same item id
+    const createRes2 = await app.handle(
+      new Request(`http://localhost:3001/api/households/${householdAId}/inventory`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": createKey,
+          Cookie: cookieA,
+        },
+        body: JSON.stringify({
+          name: `IdemMilk-${suffix}`,
+          location: "Fridge",
+          quantity: 5,
+          unit: "L",
+        }),
+      })
+    );
+    expect(createRes2.status).toBe(201);
+    expect(createRes2.headers.get("x-idempotent-replay")).toBe("true");
+    const createdBody2 = (await createRes2.json()) as { data: { id: string } };
+    expect(createdBody2.data.id).toBe(itemId);
+
+    // Reusing same key with different payload -> 409 conflict
+    const mismatchRes = await app.handle(
+      new Request(`http://localhost:3001/api/households/${householdAId}/inventory`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          "Idempotency-Key": createKey,
+          Cookie: cookieA,
+        },
+        body: JSON.stringify({
+          name: "Different Item",
+          location: "Pantry",
+          quantity: 2,
+          unit: "pcs",
+        }),
+      })
+    );
+    expect(mismatchRes.status).toBe(409);
+
+    // Retry consume with same Idempotency-Key -> deducts ONLY 1 (5 -> 4, NOT 3)
+    const consumeKey = `idem-consume-${suffix}`;
+    const c1 = await app.handle(
+      new Request(
+        `http://localhost:3001/api/households/${householdAId}/inventory/${itemId}/consume`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "Idempotency-Key": consumeKey,
+            Cookie: cookieA,
+          },
+          body: JSON.stringify({ quantity: 1 }),
+        }
+      )
+    );
+    expect(c1.status).toBe(200);
+    const c2 = await app.handle(
+      new Request(
+        `http://localhost:3001/api/households/${householdAId}/inventory/${itemId}/consume`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            "Idempotency-Key": consumeKey,
+            Cookie: cookieA,
+          },
+          body: JSON.stringify({ quantity: 1 }),
+        }
+      )
+    );
+    expect(c2.status).toBe(200);
+    expect(c2.headers.get("x-idempotent-replay")).toBe("true");
+    const afterCheck = await jsonGet(
+      `/api/households/${householdAId}/inventory/${itemId}`,
+      cookieA
+    );
+    expect((afterCheck.body.data as { quantity: number; version: number }).quantity).toBe(4);
+    expect((afterCheck.body.data as { quantity: number; version: number }).version).toBe(2);
+
+    // Optimistic locking: stale version=1 PATCH fails with 409; current version=2 succeeds
+    const stalePatch = await app.handle(
+      new Request(
+        `http://localhost:3001/api/households/${householdAId}/inventory/${itemId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            Cookie: cookieA,
+          },
+          body: JSON.stringify({ notes: "Stale edit", version: 1 }),
+        }
+      )
+    );
+    expect(stalePatch.status).toBe(409);
+
+    const freshPatch = await app.handle(
+      new Request(
+        `http://localhost:3001/api/households/${householdAId}/inventory/${itemId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+            Cookie: cookieA,
+          },
+          body: JSON.stringify({ notes: "Fresh edit", version: 2 }),
+        }
+      )
+    );
+    expect(freshPatch.status).toBe(200);
+    expect((await freshPatch.json()).data.version).toBe(3);
+  });
 });

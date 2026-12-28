@@ -80,6 +80,7 @@ function toInventoryDTO(
     expiryStatus: expiry.status,
     daysUntilExpiry: expiry.daysUntilExpiry,
     notes: row.item.notes,
+    version: row.item.version,
     archivedAt: row.item.archivedAt ? row.item.archivedAt.toISOString() : null,
     createdAt: row.item.createdAt.toISOString(),
     updatedAt: row.item.updatedAt.toISOString(),
@@ -283,6 +284,7 @@ export const inventoryService = {
       purchaseDate?: string | null;
       expiryDate?: string | null;
       notes?: string | null;
+      version?: number;
     },
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
@@ -331,18 +333,21 @@ export const inventoryService = {
           reason: "Initial stock created",
         });
 
-        return item;
-      });
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: userId,
+            action: "inventory.created",
+            resourceType: "inventory_item",
+            resourceId: item.id,
+            metadata: { name: item.name, quantity: Number(item.quantity) },
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
 
-      await auditLogService.record({
-        householdId,
-        actorUserId: userId,
-        action: "inventory.created",
-        resourceType: "inventory_item",
-        resourceId: created.id,
-        metadata: { name: created.name, quantity: Number(created.quantity) },
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
+        return item;
       });
 
       wsHub.publishToHousehold(householdId, "inventory.item.created", {
@@ -375,6 +380,7 @@ export const inventoryService = {
       purchaseDate?: string | null;
       expiryDate?: string | null;
       notes?: string | null;
+      version?: number;
     },
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
@@ -400,6 +406,12 @@ export const inventoryService = {
           .limit(1);
 
         if (!existing) throw AppError.notFound("Active inventory item not found");
+
+        if (input.version !== undefined && existing.version !== input.version) {
+          throw AppError.conflict(
+            "Inventory item was modified by another user; please refresh and retry"
+          );
+        }
 
         const effectivePurchaseDate =
           input.purchaseDate !== undefined
@@ -437,6 +449,7 @@ export const inventoryService = {
               ? { expiryDate: input.expiryDate }
               : {}),
             ...(input.notes !== undefined ? { notes: input.notes } : {}),
+            version: sql`${inventoryItems.version} + 1`,
             updatedAt: new Date(),
           })
           .where(
@@ -445,17 +458,20 @@ export const inventoryService = {
               eq(inventoryItems.householdId, householdId)
             )
           );
-      });
 
-      await auditLogService.record({
-        householdId,
-        actorUserId: userId,
-        action: "inventory.updated",
-        resourceType: "inventory_item",
-        resourceId: itemId,
-        metadata: input,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: userId,
+            action: "inventory.updated",
+            resourceType: "inventory_item",
+            resourceId: itemId,
+            metadata: input,
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
       });
 
       wsHub.publishToHousehold(householdId, "inventory.item.updated", { itemId });
@@ -545,6 +561,7 @@ export const inventoryService = {
         .update(inventoryItems)
         .set({
           quantity: toNumericString(after),
+          version: sql`${inventoryItems.version} + 1`,
           updatedAt: new Date(),
         })
         .where(eq(inventoryItems.id, itemId));
@@ -563,23 +580,26 @@ export const inventoryService = {
         })
         .returning({ id: inventoryMovements.id });
 
-      return { before, after, change, movementId: movement?.id ?? null };
-    });
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId: userId,
+          action: "inventory.quantity_adjusted",
+          resourceType: "inventory_item",
+          resourceId: itemId,
+          metadata: {
+            movementType: input.movementType,
+            quantityBefore: before,
+            quantityChange: change,
+            quantityAfter: after,
+          },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
 
-    await auditLogService.record({
-      householdId,
-      actorUserId: userId,
-      action: "inventory.quantity_adjusted",
-      resourceType: "inventory_item",
-      resourceId: itemId,
-      metadata: {
-        movementType: input.movementType,
-        quantityBefore: result.before,
-        quantityChange: result.change,
-        quantityAfter: result.after,
-      },
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      return { before, after, change, movementId: movement?.id ?? null };
     });
 
     wsHub.publishToHousehold(householdId, "inventory.movement.created", {
