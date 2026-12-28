@@ -17,7 +17,8 @@
     "db:wait": "bun src/db/wait.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/db/migrate.ts",
-    "db:seed": "bun src/db/seeds/seed.ts"
+    "db:seed": "bun src/db/seeds/seed.ts",
+    "db:seed:rich": "bun src/db/seeds/seed-rich.ts"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.3.0",
