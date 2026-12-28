@@ -271,10 +271,13 @@ describe("WebSocket Connection Limit & Isolation", () => {
     }
   });
 
-  it("SEC-03: sets Content-Security-Policy header on API responses", async () => {
+  it("SEC-03: sets Content-Security-Policy and cross-origin hardening headers on API responses", async () => {
     const app = createApp();
     const res = await app.handle(new Request("http://localhost:3001/health"));
     expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(res.headers.get("cross-origin-resource-policy")).toBe("same-site");
+    expect(res.headers.get("x-permitted-cross-domain-policies")).toBe("none");
   });
 
   it("AUD-SEC-02: disconnectSession closes only sockets bound to the revoked session", () => {

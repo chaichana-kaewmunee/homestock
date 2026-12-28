@@ -66,6 +66,9 @@ export function createApp() {
       set.headers["X-Frame-Options"] = "DENY";
       set.headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
       set.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+      set.headers["Cross-Origin-Opener-Policy"] = "same-origin";
+      set.headers["Cross-Origin-Resource-Policy"] = "same-site";
+      set.headers["X-Permitted-Cross-Domain-Policies"] = "none";
       set.headers["Content-Security-Policy"] =
         "default-src 'self'; frame-ancestors 'none'; base-uri 'self'";
       if (config.isProduction) {
