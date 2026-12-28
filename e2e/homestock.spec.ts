@@ -46,9 +46,11 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
     await page.getByLabel("Storage location").fill("Fridge");
     await page.getByLabel("Initial quantity").fill("2");
     await page.getByLabel("Unit").fill("L");
-    const tomorrow = new Date(Date.now() + 86_400_000)
-      .toISOString()
-      .slice(0, 10);
+    // Compute tomorrow in the household's default Asia/Bangkok timezone
+    // so the test never flakes near UTC midnight (when Bangkok is already the next day).
+    const tomorrow = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Bangkok",
+    }).format(new Date(Date.now() + 86_400_000));
     await page.getByLabel("Expiry date").fill(tomorrow);
     await page.getByRole("button", { name: "Create item" }).click();
 
