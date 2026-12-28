@@ -79,6 +79,15 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(16).max(256),
+  newPassword: passwordSchema,
+});
+
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(1).max(120),
 });

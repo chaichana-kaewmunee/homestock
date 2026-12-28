@@ -1,9 +1,10 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import type { UserDTO } from "@homestock/shared";
 import { config } from "../../config/env";
 import { db } from "../../db/client";
-import { sessions, users } from "../../db/schema/index";
+import { passwordResetTokens, sessions, users } from "../../db/schema/index";
 import { AppError, isPgErrorCode } from "../../lib/errors";
+import { mailer } from "../../lib/mailer";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
 import { wsHub } from "../../websocket/hub";
 import { auditLogService } from "../audit-logs/service";
@@ -191,14 +192,137 @@ export const authService = {
 
     wsHub.disconnectUser(userId);
 
-    await auditLogService.record({
-      actorUserId: userId,
-      action: "auth.logout_all",
-      resourceType: "user",
-      resourceId: userId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await auditLogService.record({
+        actorUserId: userId,
+        action: "auth.logout_all",
+        resourceType: "user",
+        resourceId: userId,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    },
+
+  /**
+   * Issues a single-use, hashed password reset token with short TTL (CW-09).
+   * Always succeeds silently for unknown/disabled emails to prevent account enumeration.
+   */
+  async requestPasswordReset(
+    emailInput: string,
+    meta: RequestMeta
+  ): Promise<{ resetToken?: string }> {
+    const email = emailInput.trim().toLowerCase();
+    const [user] = await db
+      .select({ id: users.id, email: users.email, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    if (!user?.isActive) {
+      return {};
+    }
+
+    const rawToken = generateOpaqueToken(32);
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(
+      Date.now() + config.passwordResetTtlMinutes * 60_000
+    );
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(passwordResetTokens.userId, user.id),
+            isNull(passwordResetTokens.usedAt)
+          )
+        );
+      await tx.insert(passwordResetTokens).values({
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      });
+      await auditLogService.record(
+        {
+          actorUserId: user.id,
+          action: "auth.password_reset_requested",
+          resourceType: "user",
+          resourceId: user.id,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
     });
+
+    void mailer.sendPasswordResetEmail({
+      to: user.email,
+      resetToken: rawToken,
+      expiresInMinutes: config.passwordResetTtlMinutes,
+    });
+
+    // Only returned internally for tests/non-prod debugging; route NEVER exposes it.
+    return config.isProduction ? {} : { resetToken: rawToken };
+  },
+
+  /**
+   * Consumes a single-use password reset token, updates password, and revokes
+   * all active sessions + WebSocket connections (CW-09).
+   */
+  async resetPassword(
+    rawToken: string,
+    newPassword: string,
+    meta: RequestMeta
+  ): Promise<void> {
+    const tokenHash = sha256Hex(rawToken.trim());
+    const now = new Date();
+    const newPasswordHash = await Bun.password.hash(newPassword, {
+      algorithm: "argon2id",
+    });
+
+    const userId = await db.transaction(async (tx) => {
+      const [consumed] = await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(passwordResetTokens.tokenHash, tokenHash),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, now)
+          )
+        )
+        .returning({ userId: passwordResetTokens.userId });
+
+      if (!consumed) {
+        throw AppError.validation("Invalid or expired password reset token");
+      }
+
+      await tx
+        .update(users)
+        .set({ passwordHash: newPasswordHash, updatedAt: now })
+        .where(eq(users.id, consumed.userId));
+
+      await tx
+        .update(sessions)
+        .set({ revokedAt: now })
+        .where(and(eq(sessions.userId, consumed.userId), isNull(sessions.revokedAt)));
+
+      await auditLogService.record(
+        {
+          actorUserId: consumed.userId,
+          action: "auth.password_reset_completed",
+          resourceType: "user",
+          resourceId: consumed.userId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
+
+      return consumed.userId;
+    });
+
+    wsHub.disconnectUser(userId);
   },
 
   async rotateSessionAfterPasswordChange(

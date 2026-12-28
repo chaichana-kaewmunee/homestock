@@ -1,5 +1,10 @@
 import { Elysia } from "elysia";
-import { loginSchema, registerSchema } from "@homestock/shared";
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+} from "@homestock/shared";
 import { config } from "../../config/env";
 import { AppError } from "../../lib/errors";
 import { ok } from "../../lib/response";
@@ -91,4 +96,55 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
   .get("/me", async ({ request }) => {
     const auth = await requireAuth(request);
     return ok({ user: auth.user });
+  })
+  .post("/forgot-password", async ({ body, request, server }) => {
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
+    const parsed = forgotPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation("Invalid email address");
+    }
+
+    const limit = await distributedRateLimiter.check(
+      `auth:forgot:${clientIp}`,
+      config.authRateLimitMax,
+      config.rateLimitWindowSeconds
+    );
+    if (!limit.allowed) {
+      throw AppError.rateLimited();
+    }
+
+    await authService.requestPasswordReset(parsed.data.email, meta);
+    // Always return the same generic message to prevent account enumeration
+    return ok({
+      requested: true,
+      message: "If an account exists for that email, a reset link has been sent.",
+    });
+  })
+  .post("/reset-password", async ({ body, request, set, server }) => {
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
+    const limit = await distributedRateLimiter.check(
+      `auth:reset:${clientIp}`,
+      config.authRateLimitMax,
+      config.rateLimitWindowSeconds
+    );
+    if (!limit.allowed) {
+      throw AppError.rateLimited();
+    }
+
+    const parsed = resetPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation(
+        "Invalid password reset payload",
+        parsed.error.issues.map((i) => ({
+          field: i.path.join("."),
+          message: i.message,
+        }))
+      );
+    }
+
+    await authService.resetPassword(parsed.data.token, parsed.data.newPassword, meta);
+    set.headers["Set-Cookie"] = buildClearSessionCookie();
+    return ok({ reset: true });
   });

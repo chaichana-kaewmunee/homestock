@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { createApp } from "../../src/app";
 import { checkDatabaseHealth, db } from "../../src/db/client";
 import { households, users } from "../../src/db/schema/index";
+import { reportError } from "../../src/lib/observability";
+import { authService } from "../../src/modules/auth/service";
 import { distributedRateLimiter } from "../../src/security/rate-limiter";
 
 const dbAvailable = await checkDatabaseHealth();
@@ -448,5 +450,87 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     const rows = listRes.body.data as Array<{ id: string; revokedAt: string | null }>;
     const oldRow = rows.find((r) => r.id === firstId);
     expect(oldRow?.revokedAt).not.toBeNull();
+  });
+
+  it("CW-10: /api/v1/* mirrors /api/* handlers and sets X-API-Version: v1", async () => {
+    const legacyRes = await jsonGet("/api/auth/me", cookieA);
+    expect(legacyRes.status).toBe(200);
+    const legacyUserId = (legacyRes.body.data as { user: { id: string } }).user.id;
+
+    const res = await app.handle(
+      new Request("http://localhost:3001/api/v1/auth/me", {
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          Cookie: cookieA,
+        },
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-api-version")).toBe("v1");
+    const json = (await res.json()) as { success: boolean; data: { user: { id: string } } };
+    expect(json.success).toBe(true);
+    expect(json.data.user.id).toBe(legacyUserId);
+  });
+
+  it("CW-09 & CW-26: password reset is non-enumerating, single-use, revokes sessions; reportError is safe no-op without webhook", async () => {
+    const unknownRes = await jsonPost("/api/auth/forgot-password", {
+      email: `nobody-${suffix}@test.local`,
+    });
+    expect(unknownRes.status).toBe(200);
+    expect(unknownRes.body.success).toBe(true);
+
+    const resetEmail = `reset-${suffix}@test.local`;
+    const reg = await jsonPost("/api/auth/register", {
+      name: "Reset User",
+      email: resetEmail,
+      password: "OldPassword1!",
+    });
+    expect(reg.status).toBe(201);
+    const oldCookie = reg.setCookie!.split(";")[0]!;
+
+    const forgotRoute = await jsonPost("/api/auth/forgot-password", {
+      email: resetEmail,
+    });
+    expect(forgotRoute.status).toBe(200);
+    // Route must never leak raw reset token
+    expect(forgotRoute.body.data).not.toHaveProperty("resetToken");
+
+    const issued = await authService.requestPasswordReset(resetEmail, {
+      ipAddress: "127.0.0.1",
+      userAgent: "bun-test",
+    });
+    expect(issued.resetToken).toBeTruthy();
+
+    const resetRes = await jsonPost("/api/auth/reset-password", {
+      token: issued.resetToken,
+      newPassword: "NewPassword2!",
+    });
+    expect(resetRes.status).toBe(200);
+
+    // Old session revoked
+    const meOld = await jsonGet("/api/auth/me", oldCookie);
+    expect(meOld.status).toBe(401);
+
+    // Token is single-use
+    const reuseRes = await jsonPost("/api/auth/reset-password", {
+      token: issued.resetToken,
+      newPassword: "AnotherPassword3!",
+    });
+    expect(reuseRes.status).toBe(400);
+
+    // New password works
+    const loginNew = await jsonPost("/api/auth/login", {
+      email: resetEmail,
+      password: "NewPassword2!",
+    });
+    expect(loginNew.status).toBe(200);
+
+    // Cleanup temp user
+    await db.delete(users).where(eq(users.email, resetEmail));
+
+    // CW-26: safe no-op when ERROR_REPORTING_WEBHOOK_URL is not configured
+    expect(
+      await reportError({ source: "api", message: "test error event" })
+    ).toBe(false);
   });
 });

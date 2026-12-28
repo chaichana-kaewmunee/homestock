@@ -3,6 +3,7 @@ import type { InvitationDTO } from "@homestock/shared";
 import { db } from "../../db/client";
 import { householdMembers, invitations, users } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
+import { mailer } from "../../lib/mailer";
 import { authorizationService } from "../../security/authorization";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
 import { distributedRateLimiter } from "../../security/rate-limiter";
@@ -146,6 +147,15 @@ export const invitationService = {
       metadata: { invitedEmail, role: input.role, expiresAt: expiresAt.toISOString() },
       ipAddress: meta.ipAddress,
       userAgent: meta.userAgent,
+    });
+
+    // Best-effort outbound email notification when MAIL_WEBHOOK_URL is configured (CW-09)
+    void mailer.sendInvitationEmail({
+      to: invitedEmail,
+      householdId,
+      role: input.role,
+      inviteToken: rawToken,
+      expiresAt,
     });
 
     return {

@@ -47,6 +47,10 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .optional()
     .transform((v) => (v === undefined ? undefined : v === "true")),
+  ERROR_REPORTING_WEBHOOK_URL: z.string().url().optional(),
+  MAIL_WEBHOOK_URL: z.string().url().optional(),
+  MAIL_FROM: z.string().min(3).max(255).default("noreply@homestock.local"),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
 });
 
 export interface AppConfig {
@@ -76,6 +80,10 @@ export interface AppConfig {
   redisUrl?: string;
   requireRedis: boolean;
   enableOpenapi: boolean;
+  errorReportingWebhookUrl?: string;
+  mailWebhookUrl?: string;
+  mailFrom: string;
+  passwordResetTtlMinutes: number;
 }
 
 function loadConfig(): AppConfig {
@@ -161,6 +169,10 @@ function loadConfig(): AppConfig {
     redisUrl: raw.REDIS_URL,
     requireRedis: raw.REQUIRE_REDIS,
     enableOpenapi: raw.ENABLE_OPENAPI ?? !isProduction,
+    errorReportingWebhookUrl: raw.ERROR_REPORTING_WEBHOOK_URL,
+    mailWebhookUrl: raw.MAIL_WEBHOOK_URL,
+    mailFrom: raw.MAIL_FROM,
+    passwordResetTtlMinutes: raw.PASSWORD_RESET_TTL_MINUTES,
   };
 }
 

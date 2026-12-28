@@ -6,6 +6,7 @@ import { config } from "./config/env";
 import { checkDatabaseHealth } from "./db/client";
 import { AppError } from "./lib/errors";
 import { logger } from "./lib/logger";
+import { reportError } from "./lib/observability";
 import { fail, ok } from "./lib/response";
 import { auditLogRoutes } from "./modules/audit-logs/routes";
 import { authRoutes } from "./modules/auth/routes";
@@ -26,6 +27,7 @@ import { websocketRoutes } from "./websocket/routes";
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
 const requestIds = new WeakMap<Request, string>();
+const v1ForwardedRequests = new WeakSet<Request>();
 
 export function createApp() {
   const baseApp = new Elysia({
@@ -34,7 +36,7 @@ export function createApp() {
     cors({
       origin: config.corsOrigins,
       credentials: true,
-      allowedHeaders: ["Content-Type", "X-Requested-With"],
+      allowedHeaders: ["Content-Type", "X-Requested-With", "Idempotency-Key"],
       methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     })
   );
@@ -55,7 +57,7 @@ export function createApp() {
       )
     : baseApp;
 
-  return appWithDocs
+  const configuredApp = appWithDocs
     .onRequest(async ({ request, set, server }) => {
       const requestId = request.headers.get("x-request-id") ?? randomUUID();
       requestIds.set(request, requestId);
@@ -74,6 +76,10 @@ export function createApp() {
       // Skip CSRF origin check for health/readiness endpoints and WS upgrade,
       // while still rate-limiting external monitoring probes (DEF-02).
       const url = new URL(request.url);
+      // Skip duplicate CSRF/body/rate-limit checks on internal /api/v1 -> /api rewrite (CW-10)
+      if (v1ForwardedRequests.has(request)) {
+        return;
+      }
       if (url.pathname === "/health" || url.pathname === "/ready") {
         const ip = getClientIp(request, server);
         const probeMax = Math.max(30, Math.floor(config.rateLimitMax / 2));
@@ -129,11 +135,20 @@ export function createApp() {
         return fail("VALIDATION_ERROR", "Invalid request payload or parameters");
       }
 
+      const reqPath = new URL(request.url).pathname;
+      const errMsg = error instanceof Error ? error.message : String(error);
       logger.error("Unhandled API error", {
         requestId,
-        path: new URL(request.url).pathname,
+        path: reqPath,
         method: request.method,
-        error: error instanceof Error ? error.message : String(error),
+        error: errMsg,
+      });
+      void reportError({
+        source: "api",
+        message: errMsg,
+        requestId,
+        method: request.method,
+        path: reqPath,
       });
 
       set.status = 500;
@@ -171,4 +186,28 @@ export function createApp() {
     .use(dashboardRoutes)
     .use(auditLogRoutes)
     .use(websocketRoutes);
+
+  return configuredApp.all("/api/v1/*", async ({ request }) => {
+    // Versioned API entrypoint (/api/v1/*) reusing the canonical /api/* handlers (CW-10).
+    // Note: /api/* remains mounted as a backward-compatible transition alias.
+    const url = new URL(request.url);
+    url.pathname = url.pathname.replace(/^\/api\/v1(?=\/|$)/, "/api");
+    const method = request.method.toUpperCase();
+    const hasBody = method !== "GET" && method !== "HEAD";
+    const forwarded = new Request(url.toString(), {
+      method,
+      headers: request.headers,
+      body: hasBody ? request.body : undefined,
+      ...(hasBody ? { duplex: "half" as const } : {}),
+    });
+    v1ForwardedRequests.add(forwarded);
+    const response = await configuredApp.handle(forwarded);
+    const headers = new Headers(response.headers);
+    headers.set("X-API-Version", "v1");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  });
 }

@@ -94,11 +94,48 @@ services:
       ENABLE_OPENAPI: "false"
       TRUST_PROXY: "true"
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      NOTIFICATION_WORKER_ENABLED: "false"
+      REQUIRE_REDIS: "true"
+      ERROR_REPORTING_WEBHOOK_URL: ${ERROR_REPORTING_WEBHOOK_URL:-}
+      MAIL_WEBHOOK_URL: ${MAIL_WEBHOOK_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@homestock.local}
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
+    networks:
+      - internal
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    command: ["bun", "src/worker.ts"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?required DML-only homestock_app URL}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?required}@redis:6379
+      REQUIRE_REDIS: "true"
+      SESSION_SECRET: ${SESSION_SECRET:?required >=32 chars}
+      WEB_ORIGIN: ${WEB_ORIGIN:?required https origin}
+      NOTIFICATION_WORKER_ENABLED: "true"
+      ERROR_REPORTING_WEBHOOK_URL: ${ERROR_REPORTING_WEBHOOK_URL:-}
     networks:
       - internal
 

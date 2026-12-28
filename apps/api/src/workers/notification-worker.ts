@@ -16,10 +16,12 @@ import {
   notificationJobs,
   notificationPreferences,
   notifications,
+  passwordResetTokens,
   sessions,
   users,
 } from "../db/schema/index";
 import { logger } from "../lib/logger";
+import { reportError } from "../lib/observability";
 import { wsHub } from "../websocket/hub";
 
 const WORKER_ID = `worker-${randomUUID().slice(0, 8)}`;
@@ -441,8 +443,16 @@ export async function pruneExpiredRecords(now = new Date()): Promise<{
     )
     .returning({ id: notifications.id });
 
-  // Also prune expired idempotency keys (CW-01)
+  // Also prune expired idempotency keys (CW-01) and expired/used password reset tokens (CW-09)
   await db.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, now));
+  await db
+    .delete(passwordResetTokens)
+    .where(
+      or(
+        lt(passwordResetTokens.expiresAt, now),
+        lt(passwordResetTokens.usedAt, expiredSessionCutoff)
+      )
+    );
 
   return {
     deletedSessions: deletedSessions.length,
@@ -513,8 +523,14 @@ export function startNotificationWorker(): () => void {
     try {
       await runNotificationTick();
     } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
       logger.error("Notification worker tick failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
+      });
+      void reportError({
+        source: "worker",
+        message,
+        context: { workerId: WORKER_ID },
       });
     } finally {
       running = false;
