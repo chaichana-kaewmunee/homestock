@@ -404,7 +404,9 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
     );
 
     expect(await screen.findByText("Role:admin")).toBeInTheDocument();
-    expect(sockets.length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(sockets.length).toBeGreaterThan(0);
+    });
     const activeSocket = sockets[sockets.length - 1]!;
 
     // Simulate role demotion event over WebSocket
