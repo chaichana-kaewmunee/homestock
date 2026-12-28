@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Home } from "lucide-react";
 import type { UserDTO } from "@homestock/shared";
 import {
@@ -78,6 +78,14 @@ export function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+            <div className="flex justify-end">
+              <Link
+                to="/forgot-password"
+                className="text-xs font-medium text-brand-700 hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? "Signing in..." : "Sign in"}
             </Button>
@@ -186,6 +194,204 @@ export function RegisterPage() {
             className="font-medium text-brand-700 hover:underline"
           >
             Sign in
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function ForgotPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setError(null);
+    setSuccess(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ requested: boolean; message: string }>(
+        "/api/auth/forgot-password",
+        {
+          method: "POST",
+          body: JSON.stringify({ email }),
+        }
+      );
+      setSuccess(res.data.message);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to process password reset request"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+            <Home className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-stone-900">
+            Forgot password
+          </h1>
+          <p className="mt-1 text-sm text-stone-600">
+            Enter your account email to receive a password reset link.
+          </p>
+        </div>
+
+        <Card className="p-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <Alert message={error} onDismiss={() => setError(null)} />}
+            {success && <Alert variant="success" message={success} />}
+            <Input
+              label="Email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <Button type="submit" className="w-full" disabled={loading}>
+              {loading ? "Sending..." : "Send reset link"}
+            </Button>
+          </form>
+        </Card>
+
+        <p className="text-center text-sm text-stone-600">
+          Remember your password?{" "}
+          <Link
+            to="/login"
+            className="font-medium text-brand-700 hover:underline"
+          >
+            Back to sign in
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [searchParams] = useSearchParams();
+  const [token, setToken] = useState(searchParams.get("token") ?? "");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [resetDone, setResetDone] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setError(null);
+
+    if (newPassword !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await apiRequest<{ reset: boolean }>("/api/auth/reset-password", {
+        method: "POST",
+        body: JSON.stringify({ token: token.trim(), newPassword }),
+      });
+      setResetDone(true);
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to reset password"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+            <Home className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-stone-900">
+            Reset password
+          </h1>
+          <p className="mt-1 text-sm text-stone-600">
+            Choose a new strong password for your HomeStock account.
+          </p>
+        </div>
+
+        <Card className="p-6">
+          {resetDone ? (
+            <div className="space-y-4">
+              <Alert
+                variant="success"
+                message="Your password has been reset and all previous sessions were signed out."
+              />
+              <Link to="/login" className="block">
+                <Button className="w-full">Sign in with new password</Button>
+              </Link>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {error && (
+                <Alert message={error} onDismiss={() => setError(null)} />
+              )}
+              <Input
+                label="Reset token"
+                name="token"
+                required
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+              />
+              <Input
+                label="New password"
+                name="newPassword"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                hint="Minimum 8 characters with at least one letter and one number."
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Input
+                label="Confirm new password"
+                name="confirmPassword"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+              <Button type="submit" className="w-full" disabled={loading}>
+                {loading ? "Resetting..." : "Reset password"}
+              </Button>
+            </form>
+          )}
+        </Card>
+
+        <p className="text-center text-sm text-stone-600">
+          <Link
+            to="/login"
+            className="font-medium text-brand-700 hover:underline"
+          >
+            Back to sign in
           </Link>
         </p>
       </div>

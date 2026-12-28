@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "./components/layout/AppLayout";
-import { LoginPage, ProfilePage, RegisterPage } from "./features/auth/AuthPages";
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  ProfilePage,
+  RegisterPage,
+  ResetPasswordPage,
+} from "./features/auth/AuthPages";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { CategoriesPage } from "./features/categories/CategoriesPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
@@ -36,6 +42,8 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route
         path="/households"
         element={

@@ -2,7 +2,13 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { LoginPage, ProfilePage, RegisterPage } from "../features/auth/AuthPages";
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  ProfilePage,
+  RegisterPage,
+  ResetPasswordPage,
+} from "../features/auth/AuthPages";
 import { AppProvider } from "../lib/context";
 
 describe("Authentication Pages — Behavior", () => {
@@ -170,5 +176,93 @@ describe("Authentication Pages — Behavior", () => {
     );
     const calledUrls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(calledUrls.some((u) => u.endsWith("/api/auth/logout"))).toBe(false);
+  });
+
+  it("ForgotPasswordPage & ResetPasswordPage: requests reset and submits token from URL", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: { code: "AUTHENTICATION_REQUIRED", message: "Unauth", details: [] },
+          }),
+          { status: 401 }
+        );
+      }
+      if (url.includes("/api/auth/forgot-password") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              requested: true,
+              message: "If an account exists for that email, a reset link has been sent.",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/auth/reset-password") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ success: true, data: { reset: true } }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/forgot-password"]}>
+        <AppProvider>
+          <ForgotPasswordPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText("Email"), "user@example.com");
+    await user.click(screen.getByRole("button", { name: "Send reset link" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "If an account exists for that email"
+      );
+    });
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/reset-password?token=valid-reset-token-1234"]}>
+        <AppProvider>
+          <ResetPasswordPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByLabelText("Reset token")).toHaveValue(
+      "valid-reset-token-1234"
+    );
+    await user.type(screen.getByLabelText("New password"), "NewStrongPass1!");
+    await user.type(screen.getByLabelText("Confirm new password"), "DifferentPass1!");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Passwords do not match");
+
+    await user.clear(screen.getByLabelText("Confirm new password"));
+    await user.type(screen.getByLabelText("Confirm new password"), "NewStrongPass1!");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Your password has been reset"
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/auth/reset-password"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          token: "valid-reset-token-1234",
+          newPassword: "NewStrongPass1!",
+        }),
+      })
+    );
   });
 });
