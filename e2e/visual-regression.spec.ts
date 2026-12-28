@@ -13,7 +13,9 @@ async function verifyVisualSnapshot(
   fileName: string
 ) {
   const snapshotPath = testInfo.snapshotPath(fileName);
-  const shouldUpdate = testInfo.config.updateSnapshots !== "none";
+  // On CI (CI=true), Playwright defaults updateSnapshots to "missing", which still
+  // fails when baselines are absent. Only force-write when explicitly updating ("all").
+  const shouldUpdate = testInfo.config.updateSnapshots === "all";
 
   if (existsSync(snapshotPath) || shouldUpdate) {
     await expect(page).toHaveScreenshot(fileName, {
