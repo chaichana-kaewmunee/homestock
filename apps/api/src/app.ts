@@ -68,6 +68,7 @@ export function createApp() {
       set.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
       set.headers["Cross-Origin-Opener-Policy"] = "same-origin";
       set.headers["Cross-Origin-Resource-Policy"] = "same-site";
+      set.headers["Cross-Origin-Embedder-Policy"] = "credentialless";
       set.headers["X-Permitted-Cross-Domain-Policies"] = "none";
       set.headers["Content-Security-Policy"] =
         "default-src 'self'; frame-ancestors 'none'; base-uri 'self'";

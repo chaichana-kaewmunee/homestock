@@ -277,6 +277,7 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(res.headers.get("cross-origin-resource-policy")).toBe("same-site");
+    expect(res.headers.get("cross-origin-embedder-policy")).toBe("credentialless");
     expect(res.headers.get("x-permitted-cross-domain-policies")).toBe("none");
   });
 
