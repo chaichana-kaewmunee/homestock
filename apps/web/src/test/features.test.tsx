@@ -86,7 +86,7 @@ describe("Phase A-C Feature Components — Behavior", () => {
           JSON.stringify({
             success: true,
             data: [
-              { id: "cat-1", householdId: "hh-1", name: categoryName, color: "#10b981", icon: "package" },
+              { id: "cat-1", householdId: "hh-1", name: categoryName, color: "#10b981", icon: "package", version: 3 },
             ],
           }),
           { status: 200 }
@@ -116,7 +116,10 @@ describe("Phase A-C Feature Components — Behavior", () => {
     });
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining("/categories/cat-1"),
-      expect.objectContaining({ method: "PATCH" })
+      expect.objectContaining({
+        method: "PATCH",
+        body: expect.stringContaining('"version":3'),
+      })
     );
 
     // Clicking delete opens ConfirmDialog instead of deleting immediately
@@ -217,6 +220,13 @@ describe("Phase A-C Feature Components — Behavior", () => {
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Database unavailable");
     });
+    const postCall = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/shopping-list") && init?.method === "POST"
+    );
+    expect(postCall).toBeDefined();
+    const sentHeaders = new Headers(postCall?.[1]?.headers);
+    expect(sentHeaders.get("Idempotency-Key")).toBeTruthy();
   });
 
   it("DEF-12: CalendarPage displays truncation notice >2,000 items and InventoryListPage syncs filters to URL query params", async () => {

@@ -4,6 +4,7 @@ import { checkDatabaseHealth, db } from "../../src/db/client";
 import {
   householdMembers,
   households,
+  idempotencyKeys,
   inventoryItems,
   inventoryMovements,
   notificationPreferences,
@@ -11,6 +12,7 @@ import {
   users,
 } from "../../src/db/schema/index";
 import { AppError } from "../../src/lib/errors";
+import { withIdempotency } from "../../src/lib/idempotency";
 import { householdService } from "../../src/modules/households/service";
 import { inventoryService } from "../../src/modules/inventory/service";
 import { invitationService } from "../../src/modules/invitations/service";
@@ -618,5 +620,129 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
     }
   },
   15_000
+  );
+
+  it(
+    "CR-01: claim-first withIdempotency prevents double deduction under 5 concurrent requests and reclaims expired keys",
+    async () => {
+      const [idemItem] = await db
+        .insert(inventoryItems)
+        .values({
+          householdId,
+          name: `IdemConcurrent-${suffix}`,
+          location: "Pantry",
+          quantity: "10.000",
+          unit: "pcs",
+          lowStockThreshold: "0.000",
+        })
+        .returning();
+      if (!idemItem) throw new Error("Failed to seed idemItem");
+
+      const key = `concurrent-consume-${suffix}`;
+      const makeReq = () =>
+        new Request(
+          `http://localhost:3001/api/households/${householdId}/inventory/${idemItem.id}/consume`,
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": key },
+          }
+        );
+
+      const results = await Promise.allSettled(
+        Array.from({ length: 5 }, () =>
+          withIdempotency({
+            request: makeReq(),
+            householdId,
+            userId: ownerId,
+            payload: { quantity: 2 },
+            statusCode: 200,
+            execute: () =>
+              inventoryService.adjustQuantity(
+                householdId,
+                idemItem.id,
+                ownerId,
+                {
+                  movementType: "consumption",
+                  quantityChange: -2,
+                  reason: "Concurrent idempotency test",
+                },
+                { ipAddress: "127.0.0.1", userAgent: "bun-test" }
+              ),
+          })
+        )
+      );
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter((r) => r.status === "rejected");
+      expect(fulfilled.length).toBeGreaterThanOrEqual(1);
+      for (const r of rejected) {
+        expect(r.reason).toBeInstanceOf(AppError);
+        expect((r.reason as AppError).statusCode).toBe(409);
+      }
+
+      // Database state MUST reflect strictly ONE deduction (10 - 2 = 8)
+      const [afterConcurrent] = await db
+        .select({ quantity: inventoryItems.quantity })
+        .from(inventoryItems)
+        .where(eq(inventoryItems.id, idemItem.id))
+        .limit(1);
+      expect(Number(afterConcurrent?.quantity)).toBe(8);
+
+      const consumeMovements = await db
+        .select()
+        .from(inventoryMovements)
+        .where(
+          and(
+            eq(inventoryMovements.inventoryItemId, idemItem.id),
+            eq(inventoryMovements.movementType, "consumption")
+          )
+        );
+      expect(consumeMovements.length).toBe(1);
+
+      // Simulate key expiry BEFORE periodic 6h prune sweep -> reusing the same key must succeed cleanly
+      await db
+        .update(idempotencyKeys)
+        .set({ expiresAt: new Date(Date.now() - 60_000) })
+        .where(
+          and(
+            eq(idempotencyKeys.householdId, householdId),
+            eq(idempotencyKeys.userId, ownerId),
+            eq(idempotencyKeys.idempotencyKey, key)
+          )
+        );
+
+      const reused = await withIdempotency({
+        request: makeReq(),
+        householdId,
+        userId: ownerId,
+        payload: { quantity: 2 },
+        statusCode: 200,
+        execute: () =>
+          inventoryService.adjustQuantity(
+            householdId,
+            idemItem.id,
+            ownerId,
+            {
+              movementType: "consumption",
+              quantityChange: -2,
+              reason: "Expired key reuse test",
+            },
+            { ipAddress: "127.0.0.1", userAgent: "bun-test" }
+          ),
+      });
+      expect(reused.replayed).toBe(false);
+      expect(reused.statusCode).toBe(200);
+
+      const [afterReuse] = await db
+        .select({ quantity: inventoryItems.quantity })
+        .from(inventoryItems)
+        .where(eq(inventoryItems.id, idemItem.id))
+        .limit(1);
+      expect(Number(afterReuse?.quantity)).toBe(6);
+
+      await db.delete(idempotencyKeys).where(eq(idempotencyKeys.idempotencyKey, key));
+      await db.delete(inventoryItems).where(eq(inventoryItems.id, idemItem.id));
+    },
+    15_000
   );
 });

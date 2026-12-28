@@ -24,18 +24,29 @@ export class ApiClientError extends Error {
   }
 }
 
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export async function apiRequest<T, M = PaginationMeta | null>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit & { idempotencyKey?: string } = {}
 ): Promise<{ data: T; meta: M }> {
-  const headers = new Headers(options.headers);
-  if (options.body && !headers.has("Content-Type")) {
+  const { idempotencyKey, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers);
+  if (fetchOptions.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
+  if (idempotencyKey) {
+    headers.set("Idempotency-Key", idempotencyKey);
   }
   headers.set("X-Requested-With", "XMLHttpRequest");
 
   const response = await fetch(path, {
-    ...options,
+    ...fetchOptions,
     headers,
     credentials: "include",
   });

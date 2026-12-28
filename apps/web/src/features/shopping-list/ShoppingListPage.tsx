@@ -13,7 +13,11 @@ import {
   PageHeader,
   Skeleton,
 } from "../../components/ui/index";
-import { apiRequest, ApiClientError } from "../../lib/api";
+import {
+  apiRequest,
+  ApiClientError,
+  createIdempotencyKey,
+} from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 type FilterStatus = "all" | ShoppingItemStatus;
@@ -81,6 +85,7 @@ export function ShoppingListPage() {
     try {
       await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
         method: "POST",
+        idempotencyKey: createIdempotencyKey(),
         body: JSON.stringify({
           name,
           quantity: Number(quantity),
@@ -126,6 +131,9 @@ export function ShoppingListPage() {
             quantity: Number(editQuantity),
             unit: editUnit,
             notes: editNotes.trim() || null,
+            ...(editing.version !== undefined
+              ? { version: editing.version }
+              : {}),
           }),
         }
       );
@@ -152,6 +160,7 @@ export function ShoppingListPage() {
           method: "PATCH",
           body: JSON.stringify({
             status: item.status === "pending" ? "purchased" : "pending",
+            ...(item.version !== undefined ? { version: item.version } : {}),
           }),
         }
       );

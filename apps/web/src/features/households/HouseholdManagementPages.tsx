@@ -551,6 +551,9 @@ export function HouseholdSettingsPage() {
           name,
           timezone,
           expiringSoonDays: Number(expiringSoonDays),
+          ...(activeHousehold.version !== undefined
+            ? { version: activeHousehold.version }
+            : {}),
         }),
       });
       await refreshHouseholds();

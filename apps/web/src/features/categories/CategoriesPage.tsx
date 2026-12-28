@@ -132,7 +132,14 @@ export function CategoriesPage() {
         `/api/households/${activeHousehold.id}/categories/${editing.id}`,
         {
           method: "PATCH",
-          body: JSON.stringify({ name: editName, color: editColor, icon: editIcon }),
+          body: JSON.stringify({
+            name: editName,
+            color: editColor,
+            icon: editIcon,
+            ...(editing.version !== undefined
+              ? { version: editing.version }
+              : {}),
+          }),
         }
       );
       setEditing(null);

@@ -54,27 +54,34 @@ export const categoryService = {
     );
 
     try {
-      const [created] = await db
-        .insert(categories)
-        .values({
-          householdId,
-          name: input.name.trim(),
-          color: input.color,
-          icon: input.icon.trim(),
-        })
-        .returning();
+      const created = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(categories)
+          .values({
+            householdId,
+            name: input.name.trim(),
+            color: input.color,
+            icon: input.icon.trim(),
+          })
+          .returning();
 
-      if (!created) throw AppError.internal("Failed to create category");
+        if (!inserted) throw AppError.internal("Failed to create category");
 
-      await auditLogService.record({
-        householdId,
-        actorUserId: userId,
-        action: "category.created",
-        resourceType: "category",
-        resourceId: created.id,
-        metadata: { name: created.name },
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: userId,
+            action: "category.created",
+            resourceType: "category",
+            resourceId: inserted.id,
+            metadata: { name: inserted.name },
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
+
+        return inserted;
       });
 
       wsHub.publishToHousehold(householdId, "category.updated", {
@@ -105,59 +112,66 @@ export const categoryService = {
     );
 
     try {
-      const [updated] = await db
-        .update(categories)
-        .set({
-          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-          ...(input.color !== undefined ? { color: input.color } : {}),
-          ...(input.icon !== undefined ? { icon: input.icon.trim() } : {}),
-          version: sql`${categories.version} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(
-          input.version !== undefined
-            ? and(
-                eq(categories.id, categoryId),
-                eq(categories.householdId, householdId),
-                eq(categories.version, input.version)
-              )
-            : and(
-                eq(categories.id, categoryId),
-                eq(categories.householdId, householdId)
-              )
-        )
-        .returning();
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(categories)
+          .set({
+            ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+            ...(input.color !== undefined ? { color: input.color } : {}),
+            ...(input.icon !== undefined ? { icon: input.icon.trim() } : {}),
+            version: sql`${categories.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            input.version !== undefined
+              ? and(
+                  eq(categories.id, categoryId),
+                  eq(categories.householdId, householdId),
+                  eq(categories.version, input.version)
+                )
+              : and(
+                  eq(categories.id, categoryId),
+                  eq(categories.householdId, householdId)
+                )
+          )
+          .returning();
 
-      if (!updated) {
-        if (input.version !== undefined) {
-          const [exists] = await db
-            .select({ id: categories.id })
-            .from(categories)
-            .where(
-              and(
-                eq(categories.id, categoryId),
-                eq(categories.householdId, householdId)
+        if (!row) {
+          if (input.version !== undefined) {
+            const [exists] = await tx
+              .select({ id: categories.id })
+              .from(categories)
+              .where(
+                and(
+                  eq(categories.id, categoryId),
+                  eq(categories.householdId, householdId)
+                )
               )
-            )
-            .limit(1);
-          if (exists) {
-            throw AppError.conflict(
-              "Category was modified by another user; please refresh and retry"
-            );
+              .limit(1);
+            if (exists) {
+              throw AppError.conflict(
+                "Category was modified by another user; please refresh and retry"
+              );
+            }
           }
+          throw AppError.notFound("Category not found");
         }
-        throw AppError.notFound("Category not found");
-      }
 
-      await auditLogService.record({
-        householdId,
-        actorUserId: userId,
-        action: "category.updated",
-        resourceType: "category",
-        resourceId: categoryId,
-        metadata: input,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: userId,
+            action: "category.updated",
+            resourceType: "category",
+            resourceId: categoryId,
+            metadata: input,
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
+
+        return row;
       });
 
       wsHub.publishToHousehold(householdId, "category.updated", {
@@ -187,26 +201,31 @@ export const categoryService = {
     );
 
     try {
-      const [deleted] = await db
-        .delete(categories)
-        .where(
-          and(
-            eq(categories.id, categoryId),
-            eq(categories.householdId, householdId)
+      await db.transaction(async (tx) => {
+        const [deleted] = await tx
+          .delete(categories)
+          .where(
+            and(
+              eq(categories.id, categoryId),
+              eq(categories.householdId, householdId)
+            )
           )
-        )
-        .returning({ id: categories.id });
+          .returning({ id: categories.id });
 
-      if (!deleted) throw AppError.notFound("Category not found");
+        if (!deleted) throw AppError.notFound("Category not found");
 
-      await auditLogService.record({
-        householdId,
-        actorUserId: userId,
-        action: "category.deleted",
-        resourceType: "category",
-        resourceId: categoryId,
-        ipAddress: meta.ipAddress,
-        userAgent: meta.userAgent,
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: userId,
+            action: "category.deleted",
+            resourceType: "category",
+            resourceId: categoryId,
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
       });
 
       wsHub.publishToHousehold(householdId, "category.updated", {

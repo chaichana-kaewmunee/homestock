@@ -1,7 +1,7 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import { db } from "../db/client";
 import { idempotencyKeys } from "../db/schema/index";
-import { AppError, isPgErrorCode } from "./errors";
+import { AppError } from "./errors";
 import { sha256Hex } from "../security/crypto";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -46,25 +46,71 @@ export async function withIdempotency<T>(
 
   const requestHash = sha256Hex(JSON.stringify(opts.payload ?? null));
   const path = new URL(opts.request.url).pathname;
+  const method = opts.request.method.toUpperCase();
   const now = new Date();
+  const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS);
 
-  const [existing] = await db
-    .select()
-    .from(idempotencyKeys)
+  // Lazily clear any expired row for this key so reuse never collides on 23505
+  // between expiresAt and the periodic prune sweep (CR-01).
+  await db
+    .delete(idempotencyKeys)
     .where(
       and(
         eq(idempotencyKeys.householdId, opts.householdId),
         eq(idempotencyKeys.userId, opts.userId),
         eq(idempotencyKeys.idempotencyKey, rawKey),
-        gt(idempotencyKeys.expiresAt, now)
+        lte(idempotencyKeys.expiresAt, now)
       )
-    )
-    .limit(1);
+    );
 
-  if (existing) {
+  // Atomically claim the key before executing the mutation (claim-first).
+  // statusCode = 0 is the in-progress sentinel.
+  const [claimed] = await db
+    .insert(idempotencyKeys)
+    .values({
+      householdId: opts.householdId,
+      userId: opts.userId,
+      idempotencyKey: rawKey,
+      method,
+      path,
+      requestHash,
+      statusCode: 0,
+      responseBody: {},
+      expiresAt,
+    })
+    .onConflictDoNothing({
+      target: [
+        idempotencyKeys.householdId,
+        idempotencyKeys.userId,
+        idempotencyKeys.idempotencyKey,
+      ],
+    })
+    .returning({ id: idempotencyKeys.id });
+
+  if (!claimed) {
+    const [existing] = await db
+      .select()
+      .from(idempotencyKeys)
+      .where(
+        and(
+          eq(idempotencyKeys.householdId, opts.householdId),
+          eq(idempotencyKeys.userId, opts.userId),
+          eq(idempotencyKeys.idempotencyKey, rawKey)
+        )
+      )
+      .limit(1);
+
+    if (!existing) {
+      throw AppError.conflict("Idempotency-Key conflict; please retry");
+    }
     if (existing.requestHash !== requestHash || existing.path !== path) {
       throw AppError.conflict(
         "Idempotency-Key was already used with a different request payload"
+      );
+    }
+    if (existing.statusCode === 0) {
+      throw AppError.conflict(
+        "A request with this Idempotency-Key is already in progress"
       );
     }
     return {
@@ -74,45 +120,21 @@ export async function withIdempotency<T>(
     };
   }
 
-  const body = await opts.execute();
-  const expiresAt = new Date(Date.now() + IDEMPOTENCY_TTL_MS);
-
+  let body: T;
   try {
-    await db.insert(idempotencyKeys).values({
-      householdId: opts.householdId,
-      userId: opts.userId,
-      idempotencyKey: rawKey,
-      method: opts.request.method.toUpperCase(),
-      path,
-      requestHash,
-      statusCode: opts.statusCode,
-      responseBody: body as unknown as Record<string, unknown>,
-      expiresAt,
-    });
+    body = await opts.execute();
+    await db
+      .update(idempotencyKeys)
+      .set({
+        statusCode: opts.statusCode,
+        responseBody: body as unknown as Record<string, unknown>,
+      })
+      .where(eq(idempotencyKeys.id, claimed.id));
   } catch (err: unknown) {
-    if (isPgErrorCode(err, "23505")) {
-      const [raced] = await db
-        .select()
-        .from(idempotencyKeys)
-        .where(
-          and(
-            eq(idempotencyKeys.householdId, opts.householdId),
-            eq(idempotencyKeys.userId, opts.userId),
-            eq(idempotencyKeys.idempotencyKey, rawKey)
-          )
-        )
-        .limit(1);
-      if (raced && raced.requestHash === requestHash && raced.path === path) {
-        return {
-          statusCode: raced.statusCode,
-          body: raced.responseBody as T,
-          replayed: true,
-        };
-      }
-      throw AppError.conflict(
-        "Idempotency-Key was already used with a different request payload"
-      );
-    }
+    await db
+      .delete(idempotencyKeys)
+      .where(eq(idempotencyKeys.id, claimed.id))
+      .catch(() => {});
     throw err;
   }
 

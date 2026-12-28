@@ -11,7 +11,11 @@ import {
   Select,
   Skeleton,
 } from "../../components/ui/index";
-import { apiRequest, ApiClientError } from "../../lib/api";
+import {
+  apiRequest,
+  ApiClientError,
+  createIdempotencyKey,
+} from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function InventoryFormPage() {
@@ -30,6 +34,7 @@ export function InventoryFormPage() {
   const [purchaseDate, setPurchaseDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [itemVersion, setItemVersion] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(Boolean(itemId));
   const [saving, setSaving] = useState(false);
@@ -62,6 +67,7 @@ export function InventoryFormPage() {
             setPurchaseDate(d.purchaseDate ?? "");
             setExpiryDate(d.expiryDate ?? "");
             setNotes(d.notes ?? "");
+            setItemVersion(d.version);
           }
         }
       } catch (err) {
@@ -103,6 +109,7 @@ export function InventoryFormPage() {
               purchaseDate: purchaseDate || null,
               expiryDate: expiryDate || null,
               notes: notes || null,
+              ...(itemVersion !== undefined ? { version: itemVersion } : {}),
             }),
           }
         );
@@ -112,6 +119,7 @@ export function InventoryFormPage() {
           `/api/households/${activeHousehold.id}/inventory`,
           {
             method: "POST",
+            idempotencyKey: createIdempotencyKey(),
             body: JSON.stringify({
               name,
               categoryId: categoryId || null,

@@ -18,7 +18,11 @@ import {
   Select,
   Skeleton,
 } from "../../components/ui/index";
-import { apiRequest, ApiClientError } from "../../lib/api";
+import {
+  apiRequest,
+  ApiClientError,
+  createIdempotencyKey,
+} from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
@@ -99,6 +103,7 @@ export function InventoryDetailPage() {
         `/api/households/${activeHousehold.id}/inventory/${itemId}/adjust`,
         {
           method: "POST",
+          idempotencyKey: createIdempotencyKey(),
           body: JSON.stringify({
             movementType,
             quantityChange: signedChange,
@@ -129,6 +134,7 @@ export function InventoryDetailPage() {
         `/api/households/${activeHousehold.id}/inventory/${itemId}/consume`,
         {
           method: "POST",
+          idempotencyKey: createIdempotencyKey(),
           body: JSON.stringify({ quantity: 1, reason: "Quick consume" }),
         }
       );
@@ -151,6 +157,7 @@ export function InventoryDetailPage() {
     try {
       await apiRequest(`/api/households/${activeHousehold.id}/shopping-list`, {
         method: "POST",
+        idempotencyKey: createIdempotencyKey(),
         body: JSON.stringify({
           name: item.name,
           quantity: Math.max(1, item.lowStockThreshold || 1),
