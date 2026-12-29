@@ -118,6 +118,12 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
   });
 
   it("allows exactly one concurrent acceptance of a single-use invitation", async () => {
+    // HS-01: Invitee must have a verified email before accepting an invitation
+    await db
+      .update(users)
+      .set({ emailVerifiedAt: new Date() })
+      .where(eq(users.id, inviteeId));
+
     const { inviteToken } = await invitationService.create(
       householdId,
       ownerId,
