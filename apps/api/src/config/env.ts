@@ -149,12 +149,25 @@ function loadConfig(): AppConfig {
     corsOrigins.push(raw.WEB_ORIGIN);
   }
 
+  const platformPort =
+    process.env.PORT !== undefined && process.env.PORT.trim() !== ""
+      ? Number(process.env.PORT)
+      : undefined;
+  const apiPort =
+    isProduction &&
+    platformPort !== undefined &&
+    Number.isInteger(platformPort) &&
+    platformPort >= 1 &&
+    platformPort <= 65535
+      ? platformPort
+      : raw.API_PORT;
+
   return {
     nodeEnv: raw.NODE_ENV,
     isProduction,
     isTest,
     databaseUrl,
-    apiPort: raw.API_PORT,
+    apiPort,
     webOrigin: raw.WEB_ORIGIN,
     corsOrigins,
     sessionSecret: raw.SESSION_SECRET,
