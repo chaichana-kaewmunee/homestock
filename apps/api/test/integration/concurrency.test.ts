@@ -540,51 +540,49 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
         return rows;
       };
 
+      const scopedIds = [hhCustom.id, hhOverlap7.id];
+      const runScoped = (at: string) =>
+        generateHouseholdNotifications(new Date(at), 100, scopedIds);
+
       // 15 days before expiry -> normal -> 0 notifications
-      await generateHouseholdNotifications(new Date("2026-08-05T09:00:00Z"));
+      await runScoped("2026-08-05T09:00:00Z");
       expect((await countFor(item10.id)).length).toBe(0);
 
       // 10 days before expiry -> custom expiringSoonDays=10 milestone under 5 concurrent workers -> strictly 1
       await Promise.all(
-        Array.from({ length: 5 }, () =>
-          generateHouseholdNotifications(new Date("2026-08-10T09:00:00Z"))
-        )
+        Array.from({ length: 5 }, () => runScoped("2026-08-10T09:00:00Z"))
       );
       expect((await countFor(item10.id)).length).toBe(1);
 
       // 9 and 8 days before expiry (intermediate days / worker restarts) -> still 1 (no daily spam!)
-      await generateHouseholdNotifications(new Date("2026-08-11T09:00:00Z"));
-      await generateHouseholdNotifications(new Date("2026-08-12T09:00:00Z"));
+      await runScoped("2026-08-11T09:00:00Z");
+      await runScoped("2026-08-12T09:00:00Z");
       expect((await countFor(item10.id)).length).toBe(1);
 
       // 7 days before expiry -> 7d milestone fires once for item10 (total 2) and once for overlapping item7 (total 1)
       await Promise.all(
-        Array.from({ length: 4 }, () =>
-          generateHouseholdNotifications(new Date("2026-08-13T09:00:00Z"))
-        )
+        Array.from({ length: 4 }, () => runScoped("2026-08-13T09:00:00Z"))
       );
       expect((await countFor(item10.id)).length).toBe(2);
       expect((await countFor(item7.id)).length).toBe(1);
 
       // 5 days before expiry -> no duplicate
-      await generateHouseholdNotifications(new Date("2026-08-15T09:00:00Z"));
+      await runScoped("2026-08-15T09:00:00Z");
       expect((await countFor(item10.id)).length).toBe(2);
 
       // 3d, 2d (skip), 1d, 0d milestones -> +3 notifications (total 5 expiring_soon)
-      await generateHouseholdNotifications(new Date("2026-08-17T09:00:00Z"));
-      await generateHouseholdNotifications(new Date("2026-08-18T09:00:00Z"));
-      await generateHouseholdNotifications(new Date("2026-08-19T09:00:00Z"));
-      await generateHouseholdNotifications(new Date("2026-08-20T09:00:00Z"));
+      await runScoped("2026-08-17T09:00:00Z");
+      await runScoped("2026-08-18T09:00:00Z");
+      await runScoped("2026-08-19T09:00:00Z");
+      await runScoped("2026-08-20T09:00:00Z");
       expect((await countFor(item10.id)).length).toBe(5);
 
       // Post-expiry (-1d under 5 concurrent workers, then -2d and -5d) -> strictly 1 expired notification total!
       await Promise.all(
-        Array.from({ length: 5 }, () =>
-          generateHouseholdNotifications(new Date("2026-08-21T09:00:00Z"))
-        )
+        Array.from({ length: 5 }, () => runScoped("2026-08-21T09:00:00Z"))
       );
-      await generateHouseholdNotifications(new Date("2026-08-22T09:00:00Z"));
-      await generateHouseholdNotifications(new Date("2026-08-25T09:00:00Z"));
+      await runScoped("2026-08-22T09:00:00Z");
+      await runScoped("2026-08-25T09:00:00Z");
 
       const finalNotifs = await countFor(item10.id);
       expect(finalNotifs.filter((n) => n.type === "expiring_soon").length).toBe(5);
@@ -610,7 +608,7 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
         })
         .returning();
       if (!mutedItem) throw new Error("Failed to seed mutedItem");
-      await generateHouseholdNotifications(new Date("2026-08-21T09:00:00Z"));
+      await runScoped("2026-08-21T09:00:00Z");
       expect((await countFor(mutedItem.id)).length).toBe(0);
     } finally {
       await db.delete(households).where(eq(households.id, hhCustom.id));

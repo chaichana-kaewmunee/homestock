@@ -48,7 +48,8 @@ export function resolveExpiringSoonMilestones(expiringSoonDays: number): number[
 
 export async function generateHouseholdNotifications(
   now: Date = new Date(),
-  householdBatchSize = 100
+  householdBatchSize = 100,
+  targetHouseholdIds?: string[]
 ): Promise<{
   createdNotifications: number;
   createdJobs: number;
@@ -57,12 +58,21 @@ export async function generateHouseholdNotifications(
   let createdJobs = 0;
   let offset = 0;
 
+  if (targetHouseholdIds && targetHouseholdIds.length === 0) {
+    return { createdNotifications: 0, createdJobs: 0 };
+  }
+
   // Paginate households in bounded batches (CW-06) so worker heap usage stays O(batchSize)
   // rather than loading the entire database into memory on every tick.
   while (true) {
-    const batchHouseholds = await db
+    const query = db
       .select()
       .from(households)
+      .$dynamic();
+    if (targetHouseholdIds) {
+      query.where(inArray(households.id, targetHouseholdIds));
+    }
+    const batchHouseholds = await query
       .orderBy(asc(households.id))
       .limit(householdBatchSize)
       .offset(offset);
