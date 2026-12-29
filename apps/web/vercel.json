@@ -4,6 +4,18 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://homestockapi-production.up.railway.app/api/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://homestockapi-production.up.railway.app/health"
+    },
+    {
+      "source": "/ready",
+      "destination": "https://homestockapi-production.up.railway.app/ready"
+    },
+    {
       "source": "/((?!assets/|favicon\\.svg|manifest\\.webmanifest|sw\\.js).*)",
       "destination": "/index.html"
     }
