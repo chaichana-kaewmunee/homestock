@@ -357,15 +357,6 @@ export function InventoryFormPage() {
             />
           </fieldset>
 
-          <BarcodeScannerModal
-            open={scannerOpen}
-            onClose={() => setScannerOpen(false)}
-            onDetected={(code) => {
-              setBarcode(code);
-              void handleBarcodeLookup(code);
-            }}
-          />
-
           <div className="flex flex-wrap gap-2 border-t border-stone-200 pt-5">
             <Button type="submit" disabled={saving}>
               {saving ? "Saving..." : isEdit ? "Save changes" : "Create item"}
@@ -381,6 +372,15 @@ export function InventoryFormPage() {
         </form>
         )}
       </Card>
+
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(code) => {
+          setBarcode(code);
+          void handleBarcodeLookup(code);
+        }}
+      />
     </div>
   );
 }
