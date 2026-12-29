@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ScanBarcode } from "lucide-react";
 import type { CategoryDTO, InventoryItemDTO } from "@homestock/shared";
+import { BarcodeScannerModal } from "../../components/BarcodeScannerModal";
 import {
   Alert,
   Button,
@@ -33,6 +34,9 @@ export function InventoryFormPage() {
   const [lowStockThreshold, setLowStockThreshold] = useState("0");
   const [purchaseDate, setPurchaseDate] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [unitPrice, setUnitPrice] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [notes, setNotes] = useState("");
   const [itemVersion, setItemVersion] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +70,12 @@ export function InventoryFormPage() {
             setLowStockThreshold(String(d.lowStockThreshold));
             setPurchaseDate(d.purchaseDate ?? "");
             setExpiryDate(d.expiryDate ?? "");
+            setBarcode(d.barcode ?? "");
+            setUnitPrice(
+              d.unitPrice !== null && d.unitPrice !== undefined
+                ? String(d.unitPrice)
+                : ""
+            );
             setNotes(d.notes ?? "");
             setItemVersion(d.version);
           }
@@ -108,6 +118,8 @@ export function InventoryFormPage() {
               lowStockThreshold: Number(lowStockThreshold),
               purchaseDate: purchaseDate || null,
               expiryDate: expiryDate || null,
+              barcode: barcode.trim() || null,
+              unitPrice: unitPrice.trim() ? Number(unitPrice) : null,
               notes: notes || null,
               ...(itemVersion !== undefined ? { version: itemVersion } : {}),
             }),
@@ -129,6 +141,8 @@ export function InventoryFormPage() {
               lowStockThreshold: Number(lowStockThreshold),
               purchaseDate: purchaseDate || null,
               expiryDate: expiryDate || null,
+              barcode: barcode.trim() || null,
+              unitPrice: unitPrice.trim() ? Number(unitPrice) : null,
               notes: notes || null,
             }),
           }
@@ -261,6 +275,36 @@ export function InventoryFormPage() {
                 onChange={(e) => setExpiryDate(e.target.value)}
               />
             </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <Input
+                    label="Barcode"
+                    placeholder="e.g. 8850123456789"
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="Scan barcode"
+                  onClick={() => setScannerOpen(true)}
+                >
+                  <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+                  Scan
+                </Button>
+              </div>
+              <Input
+                label="Unit price (optional)"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="e.g. 45.00"
+                value={unitPrice}
+                onChange={(e) => setUnitPrice(e.target.value)}
+              />
+            </div>
             <Input
               label="Notes"
               placeholder="Optional storage tip or brand detail"
@@ -268,6 +312,12 @@ export function InventoryFormPage() {
               onChange={(e) => setNotes(e.target.value)}
             />
           </fieldset>
+
+          <BarcodeScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onDetected={(code) => setBarcode(code)}
+          />
 
           <div className="flex flex-wrap gap-2 border-t border-stone-200 pt-5">
             <Button type="submit" disabled={saving}>

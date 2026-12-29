@@ -13,7 +13,8 @@ import {
   PageHeader,
   Skeleton,
 } from "../../components/ui/index";
-import { apiRequest, ApiClientError } from "../../lib/api";
+import { Download, Printer } from "lucide-react";
+import { apiRequest, ApiClientError, downloadCsv } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
@@ -63,6 +64,34 @@ export function MovementsPage() {
       <PageHeader
         title="Movement history"
         subtitle="Record of every stock addition, consumption, and adjustment."
+        actions={
+          activeHousehold ? (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void downloadCsv(
+                    `/api/households/${activeHousehold.id}/movements/export`,
+                    "homestock-movements.csv"
+                  ).catch((err) =>
+                    setError(
+                      err instanceof ApiClientError
+                        ? err.message
+                        : "Unable to export movements CSV."
+                    )
+                  )
+                }
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Export CSV
+              </Button>
+              <Button variant="secondary" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                Print / PDF
+              </Button>
+            </>
+          ) : undefined
+        }
       />
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}

@@ -50,6 +50,8 @@ export const dashboardService = {
         lowStock: sql<number>`count(*) FILTER (WHERE ${inventoryItems.lowStockThreshold} > 0 AND ${inventoryItems.quantity} <= ${inventoryItems.lowStockThreshold})::int`,
         expiredItems: sql<number>`count(*) FILTER (WHERE ${inventoryItems.expiryDate} IS NOT NULL AND ${inventoryItems.expiryDate} < ${todayLocal})::int`,
         expiringSoon: sql<number>`count(*) FILTER (WHERE ${inventoryItems.expiryDate} IS NOT NULL AND ${inventoryItems.expiryDate} >= ${todayLocal} AND ${inventoryItems.expiryDate} <= ${soonLocal})::int`,
+        totalStockValue: sql<string>`COALESCE(SUM(${inventoryItems.quantity} * ${inventoryItems.unitPrice}), 0)::text`,
+        expiredStockValue: sql<string>`COALESCE(SUM(${inventoryItems.quantity} * ${inventoryItems.unitPrice}) FILTER (WHERE ${inventoryItems.expiryDate} IS NOT NULL AND ${inventoryItems.expiryDate} < ${todayLocal}), 0)::text`,
       })
       .from(inventoryItems)
       .where(
@@ -119,6 +121,8 @@ export const dashboardService = {
       lowStock: Number(inventoryAgg?.lowStock ?? 0),
       shoppingListPending: Number(pendingShopping?.total ?? 0),
       unreadNotifications: Number(unreadNotifs?.total ?? 0),
+      totalStockValue: Number(Number(inventoryAgg?.totalStockValue ?? 0).toFixed(2)),
+      expiredStockValue: Number(Number(inventoryAgg?.expiredStockValue ?? 0).toFixed(2)),
       recentActivity: recentRows.map((r) => ({
         id: r.id,
         householdId: r.householdId,

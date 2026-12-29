@@ -43,6 +43,13 @@
       "when": 1798450685693,
       "tag": "0005_lowly_skrulls",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798522397569,
+      "tag": "0006_windy_boom_boom",
+      "breakpoints": true
     }
   ]
 }

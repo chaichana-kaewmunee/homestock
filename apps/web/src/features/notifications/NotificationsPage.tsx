@@ -3,6 +3,7 @@ import type {
   NotificationDTO,
   NotificationPreferencesDTO,
   PaginationMeta,
+  WorkerStatusDTO,
 } from "@homestock/shared";
 import {
   Alert,
@@ -22,7 +23,10 @@ export function NotificationsPage() {
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
   const [page, setPage] = useState(1);
   const [prefs, setPrefs] = useState<NotificationPreferencesDTO | null>(null);
+  const [workerStatus, setWorkerStatus] = useState<WorkerStatusDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const canViewWorker =
+    activeHousehold?.role === "owner" || activeHousehold?.role === "admin";
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
@@ -40,6 +44,19 @@ export function NotificationsPage() {
       setItems(notifRes.data);
       setMeta(notifRes.meta);
       setPrefs(prefRes.data);
+
+      if (canViewWorker) {
+        try {
+          const workerRes = await apiRequest<WorkerStatusDTO>(
+            `/api/households/${activeHousehold.id}/notifications/worker-status`
+          );
+          setWorkerStatus(workerRes.data);
+        } catch {
+          // Non-critical ops panel
+        }
+      } else {
+        setWorkerStatus(null);
+      }
     } catch (err) {
       setError(
         err instanceof ApiClientError
@@ -49,7 +66,7 @@ export function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeHousehold, page]);
+  }, [activeHousehold, page, canViewWorker]);
 
   useEffect(() => {
     void load();
@@ -242,6 +259,67 @@ export function NotificationsPage() {
                 >
                   Next
                 </Button>
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {canViewWorker && workerStatus && (
+        <Card className="p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-stone-900">
+              Notification worker status
+            </h2>
+            <p className="text-xs text-stone-500">
+              Background delivery queue for this household (Owner / Admin only).
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3 text-center">
+            <div className="rounded-lg border border-stone-200 p-3">
+              <p className="text-xs text-stone-500">Pending</p>
+              <p className="mt-1 text-xl font-semibold text-stone-900 tabular-nums">
+                {workerStatus.pending}
+              </p>
+            </div>
+            <div className="rounded-lg border border-stone-200 p-3">
+              <p className="text-xs text-stone-500">Processing</p>
+              <p className="mt-1 text-xl font-semibold text-stone-900 tabular-nums">
+                {workerStatus.processing}
+              </p>
+            </div>
+            <div className="rounded-lg border border-stone-200 p-3">
+              <p className="text-xs text-stone-500">Failed</p>
+              <p
+                className={`mt-1 text-xl font-semibold tabular-nums ${
+                  workerStatus.failed > 0 ? "text-danger-fg" : "text-stone-900"
+                }`}
+              >
+                {workerStatus.failed}
+              </p>
+            </div>
+          </div>
+          {workerStatus.recentFailures.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-stone-600">
+                Recent failures
+              </p>
+              <div className="divide-y divide-stone-100 rounded-lg border border-stone-200 text-xs">
+                {workerStatus.recentFailures.map((job) => (
+                  <div key={job.id} className="p-2.5 flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-stone-800">
+                        {job.jobType}
+                      </span>
+                      <span className="text-stone-500 tabular-nums">
+                        Attempt {job.attempts}/{job.maxAttempts}
+                      </span>
+                    </div>
+                    <p className="text-danger-fg break-all">
+                      {job.lastError ?? "Unknown error"}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
           )}

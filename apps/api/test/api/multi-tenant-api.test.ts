@@ -533,4 +533,76 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
       await reportError({ source: "api", message: "test error event" })
     ).toBe(false);
   });
+
+  it("Enhancements: barcode lookup, unit price dashboard value, CSV export (formula-safe), and owner/admin worker-status RBAC", async () => {
+    const barcode = `8850123${Math.floor(100000 + Math.random() * 899999)}`;
+    const createRes = await jsonPost(
+      `/api/households/${householdAId}/inventory`,
+      {
+        name: `=FormulaMilk-${suffix}`,
+        location: "Fridge",
+        quantity: 2,
+        unit: "L",
+        barcode,
+        unitPrice: 45.5,
+      },
+      cookieA
+    );
+    expect(createRes.status).toBe(201);
+    const created = createRes.body.data as { barcode: string; unitPrice: number };
+    expect(created.barcode).toBe(barcode);
+    expect(created.unitPrice).toBe(45.5);
+
+    // Exact barcode lookup
+    const lookupRes = await jsonGet(
+      `/api/households/${householdAId}/inventory?barcode=${barcode}`,
+      cookieA
+    );
+    expect(lookupRes.status).toBe(200);
+    const found = lookupRes.body.data as Array<{ barcode: string }>;
+    expect(found.length).toBe(1);
+    expect(found[0]?.barcode).toBe(barcode);
+
+    // Dashboard includes stock value (>= 91.00)
+    const dashRes = await jsonGet(
+      `/api/households/${householdAId}/dashboard`,
+      cookieA
+    );
+    expect(dashRes.status).toBe(200);
+    expect(
+      (dashRes.body.data as { totalStockValue: number }).totalStockValue
+    ).toBeGreaterThanOrEqual(91);
+
+    // CSV export neutralizes formula injection (= -> '=)
+    const exportRes = await app.handle(
+      new Request(
+        `http://localhost:3001/api/v1/households/${householdAId}/inventory/export?barcode=${barcode}`,
+        {
+          headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            Cookie: cookieA,
+          },
+        }
+      )
+    );
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers.get("content-type")).toContain("text/csv");
+    const csvText = await exportRes.text();
+    expect(csvText).toContain(`'=FormulaMilk-${suffix}`);
+
+    // Worker status: owner -> 200, non-member (left in DEF-07) -> 404 anti-enumeration
+    const workerOwner = await jsonGet(
+      `/api/households/${householdAId}/notifications/worker-status`,
+      cookieA
+    );
+    expect(workerOwner.status).toBe(200);
+    expect(workerOwner.body.data).toHaveProperty("pending");
+    expect(workerOwner.body.data).toHaveProperty("failed");
+
+    const workerMember = await jsonGet(
+      `/api/households/${householdAId}/notifications/worker-status`,
+      cookieB
+    );
+    expect(workerMember.status).toBe(404);
+  });
 });

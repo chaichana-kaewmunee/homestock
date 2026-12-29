@@ -8,6 +8,7 @@ import {
   uuidSchema,
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
+import { buildCsv } from "../../lib/csv";
 import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
@@ -56,6 +57,71 @@ export const inventoryRoutes = new Elysia({
       auth.user.id
     );
     return ok(locations);
+  })
+  .get("/export", async ({ params, query, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    const parsedQuery = inventoryListQuerySchema.safeParse({
+      ...(query as Record<string, unknown>),
+      page: 1,
+      pageSize: 100,
+    });
+    if (!parsedQuery.success) {
+      throw AppError.validation("Invalid export query parameters");
+    }
+    const items: Awaited<ReturnType<typeof inventoryService.list>>["items"] = [];
+    for (let page = 1; page <= 50; page += 1) {
+      const res = await inventoryService.list(householdId, auth.user.id, {
+        ...parsedQuery.data,
+        page,
+        pageSize: 100,
+      });
+      items.push(...res.items);
+      if (items.length >= res.total || res.items.length < 100) break;
+    }
+    const csv = buildCsv(
+      [
+        "Name",
+        "Category",
+        "Location",
+        "Quantity",
+        "Unit",
+        "Low Stock Threshold",
+        "Unit Price",
+        "Total Value",
+        "Barcode",
+        "Purchase Date",
+        "Expiry Date",
+        "Expiry Status",
+        "Notes",
+        "Archived At",
+      ],
+      items.map((item) => [
+        item.name,
+        item.categoryName ?? "",
+        item.location,
+        item.quantity,
+        item.unit,
+        item.lowStockThreshold,
+        item.unitPrice ?? "",
+        item.unitPrice !== null && item.unitPrice !== undefined
+          ? (item.quantity * item.unitPrice).toFixed(2)
+          : "",
+        item.barcode ?? "",
+        item.purchaseDate ?? "",
+        item.expiryDate ?? "",
+        item.expiryStatus,
+        item.notes ?? "",
+        item.archivedAt ?? "",
+      ])
+    );
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="homestock-inventory.csv"',
+      },
+    });
   })
   .post("/", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);

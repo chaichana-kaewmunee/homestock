@@ -19,7 +19,7 @@ describe("Authentication Pages — Behavior", () => {
   it("shows error alert when login fails with invalid credentials", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         return new Response(
           JSON.stringify({
             success: false,
@@ -28,7 +28,7 @@ describe("Authentication Pages — Behavior", () => {
           { status: 401 }
         );
       }
-      if (url.includes("/api/auth/login")) {
+      if (url.includes("/api/v1/auth/login")) {
         return new Response(
           JSON.stringify({
             success: false,
@@ -86,7 +86,7 @@ describe("Authentication Pages — Behavior", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining("/api/auth/me"),
+        expect.stringContaining("/api/v1/auth/me"),
         expect.anything()
       );
     });
@@ -102,7 +102,7 @@ describe("Authentication Pages — Behavior", () => {
   it("ProfilePage: confirms logout-all via dialog, supports cancel, and does not call /logout afterwards", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -119,12 +119,12 @@ describe("Authentication Pages — Behavior", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households")) {
+      if (url.endsWith("/api/v1/households")) {
         return new Response(JSON.stringify({ success: true, data: [] }), {
           status: 200,
         });
       }
-      if (url.includes("/api/auth/logout-all") && init?.method === "POST") {
+      if (url.includes("/api/v1/auth/logout-all") && init?.method === "POST") {
         return new Response(JSON.stringify({ success: true, data: { revoked: 2 } }), {
           status: 200,
         });
@@ -155,11 +155,11 @@ describe("Authentication Pages — Behavior", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalledWith(
-      expect.stringContaining("/api/auth/logout-all"),
+      expect.stringContaining("/api/v1/auth/logout-all"),
       expect.anything()
     );
 
-    // Open again and confirm — calls logout-all once and navigates to /login without calling /api/auth/logout
+    // Open again and confirm — calls logout-all once and navigates to /login without calling /api/v1/auth/logout
     await user.click(triggerBtn);
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -171,17 +171,17 @@ describe("Authentication Pages — Behavior", () => {
       expect(screen.getByText("Login destination")).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/auth/logout-all"),
+      expect.stringContaining("/api/v1/auth/logout-all"),
       expect.objectContaining({ method: "POST" })
     );
     const calledUrls = fetchMock.mock.calls.map(([input]) => String(input));
-    expect(calledUrls.some((u) => u.endsWith("/api/auth/logout"))).toBe(false);
+    expect(calledUrls.some((u) => u.endsWith("/api/v1/auth/logout"))).toBe(false);
   });
 
   it("ForgotPasswordPage & ResetPasswordPage: requests reset and submits token from URL", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         return new Response(
           JSON.stringify({
             success: false,
@@ -190,7 +190,7 @@ describe("Authentication Pages — Behavior", () => {
           { status: 401 }
         );
       }
-      if (url.includes("/api/auth/forgot-password") && init?.method === "POST") {
+      if (url.includes("/api/v1/auth/forgot-password") && init?.method === "POST") {
         return new Response(
           JSON.stringify({
             success: true,
@@ -202,7 +202,7 @@ describe("Authentication Pages — Behavior", () => {
           { status: 200 }
         );
       }
-      if (url.includes("/api/auth/reset-password") && init?.method === "POST") {
+      if (url.includes("/api/v1/auth/reset-password") && init?.method === "POST") {
         return new Response(
           JSON.stringify({ success: true, data: { reset: true } }),
           { status: 200 }
@@ -255,7 +255,7 @@ describe("Authentication Pages — Behavior", () => {
       );
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringContaining("/api/auth/reset-password"),
+      expect.stringContaining("/api/v1/auth/reset-password"),
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({

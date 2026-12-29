@@ -207,6 +207,8 @@ export const inventoryItems = pgTable(
       .default("0"),
     purchaseDate: date("purchase_date"),
     expiryDate: date("expiry_date"),
+    barcode: varchar("barcode", { length: 64 }),
+    unitPrice: numeric("unit_price", { precision: 12, scale: 2 }),
     notes: text("notes"),
     version: integer("version").notNull().default(1),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
@@ -233,6 +235,10 @@ export const inventoryItems = pgTable(
       "inventory_items_date_order_chk",
       sql`${table.purchaseDate} IS NULL OR ${table.expiryDate} IS NULL OR ${table.purchaseDate} <= ${table.expiryDate}`
     ),
+    check(
+      "inventory_items_unit_price_non_neg_chk",
+      sql`${table.unitPrice} IS NULL OR ${table.unitPrice} >= 0`
+    ),
     index("inventory_items_household_idx").on(table.householdId),
     index("inventory_items_household_expiry_idx").on(
       table.householdId,
@@ -245,6 +251,10 @@ export const inventoryItems = pgTable(
     index("inventory_items_household_category_idx").on(
       table.householdId,
       table.categoryId
+    ),
+    index("inventory_items_household_barcode_idx").on(
+      table.householdId,
+      table.barcode
     ),
   ]
 );

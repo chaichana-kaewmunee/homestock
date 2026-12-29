@@ -79,6 +79,11 @@ function toInventoryDTO(
     expiryDate: row.item.expiryDate,
     expiryStatus: expiry.status,
     daysUntilExpiry: expiry.daysUntilExpiry,
+    barcode: row.item.barcode ?? null,
+    unitPrice:
+      row.item.unitPrice !== null && row.item.unitPrice !== undefined
+        ? Number(row.item.unitPrice)
+        : null,
     notes: row.item.notes,
     version: row.item.version,
     archivedAt: row.item.archivedAt ? row.item.archivedAt.toISOString() : null,
@@ -131,6 +136,7 @@ export const inventoryService = {
       page: number;
       pageSize: number;
       search?: string;
+      barcode?: string;
       categoryId?: string;
       location?: string;
       expiryStatus?: ExpiryStatus;
@@ -155,6 +161,9 @@ export const inventoryService = {
     }
     if (query.categoryId) {
       conditions.push(eq(inventoryItems.categoryId, query.categoryId));
+    }
+    if (query.barcode) {
+      conditions.push(eq(inventoryItems.barcode, query.barcode.trim()));
     }
     if (query.location) {
       const escapedLocation = escapeLikePattern(query.location);
@@ -302,6 +311,8 @@ export const inventoryService = {
       lowStockThreshold: number;
       purchaseDate?: string | null;
       expiryDate?: string | null;
+      barcode?: string | null;
+      unitPrice?: number | null;
       notes?: string | null;
       version?: number;
     },
@@ -334,6 +345,11 @@ export const inventoryService = {
             lowStockThreshold: toNumericString(input.lowStockThreshold),
             purchaseDate: input.purchaseDate ?? null,
             expiryDate: input.expiryDate ?? null,
+            barcode: input.barcode ? input.barcode.trim() : null,
+            unitPrice:
+              input.unitPrice !== null && input.unitPrice !== undefined
+                ? input.unitPrice.toFixed(2)
+                : null,
             notes: input.notes ?? null,
             createdBy: userId,
           })
@@ -398,6 +414,8 @@ export const inventoryService = {
       lowStockThreshold?: number;
       purchaseDate?: string | null;
       expiryDate?: string | null;
+      barcode?: string | null;
+      unitPrice?: number | null;
       notes?: string | null;
       version?: number;
     },
@@ -466,6 +484,17 @@ export const inventoryService = {
               : {}),
             ...(input.expiryDate !== undefined
               ? { expiryDate: input.expiryDate }
+              : {}),
+            ...(input.barcode !== undefined
+              ? { barcode: input.barcode ? input.barcode.trim() : null }
+              : {}),
+            ...(input.unitPrice !== undefined
+              ? {
+                  unitPrice:
+                    input.unitPrice !== null
+                      ? input.unitPrice.toFixed(2)
+                      : null,
+                }
               : {}),
             ...(input.notes !== undefined ? { notes: input.notes } : {}),
             version: sql`${inventoryItems.version} + 1`,

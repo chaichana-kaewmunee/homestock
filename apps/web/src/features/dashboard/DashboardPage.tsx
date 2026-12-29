@@ -155,6 +155,43 @@ export function DashboardPage() {
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
 
+      {/* Stock value & waste summary (only displayed when items have unit prices) */}
+      {!loading &&
+        summary &&
+        ((summary.totalStockValue ?? 0) > 0 ||
+          (summary.expiredStockValue ?? 0) > 0) && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Card className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500">
+                  Total active stock value
+                </p>
+                <p className="mt-1 text-xl font-semibold text-stone-900 tabular-nums">
+                  {Number(summary.totalStockValue ?? 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </p>
+              </div>
+              <Package className="h-5 w-5 text-brand-700" aria-hidden="true" />
+            </Card>
+            <Card className="p-4 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500">
+                  Expired waste value
+                </p>
+                <p className="mt-1 text-xl font-semibold text-danger-fg tabular-nums">
+                  {Number(summary.expiredStockValue ?? 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </p>
+              </div>
+              <AlertTriangle className="h-5 w-5 text-danger-fg" aria-hidden="true" />
+            </Card>
+          </div>
+        )}
+
       {/* Priority action strip */}
       {!loading && summary && urgentCount > 0 && (
         <div className="rounded-xl border border-[#fedf89] bg-[#fffaeb] px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

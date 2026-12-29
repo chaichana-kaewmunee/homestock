@@ -19,7 +19,7 @@ function mockAuthenticatedFetch(
 ) {
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url.includes("/api/auth/me")) {
+    if (url.includes("/api/v1/auth/me")) {
       return new Response(
         JSON.stringify({
           success: true,
@@ -36,7 +36,7 @@ function mockAuthenticatedFetch(
         { status: 200 }
       );
     }
-    if (url.endsWith("/api/households")) {
+    if (url.endsWith("/api/v1/households")) {
       return new Response(
         JSON.stringify({
           success: true,

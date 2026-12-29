@@ -10,7 +10,7 @@ import { MovementsPage } from "../features/inventory-movements/MovementsPage";
 import { AppProvider, useApp } from "../lib/context";
 
 function baseAuthResponse(url: string): Response | null {
-  if (url.includes("/api/auth/me")) {
+  if (url.includes("/api/v1/auth/me")) {
     return new Response(
       JSON.stringify({
         success: true,
@@ -27,7 +27,7 @@ function baseAuthResponse(url: string): Response | null {
       { status: 200 }
     );
   }
-  if (url.endsWith("/api/households")) {
+  if (url.endsWith("/api/v1/households")) {
     return new Response(
       JSON.stringify({
         success: true,
@@ -349,7 +349,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         if (sessionRevoked) {
           return new Response(
             JSON.stringify({
@@ -375,7 +375,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households")) {
+      if (url.endsWith("/api/v1/households")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -437,7 +437,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
     expect(await screen.findByText("SignedOut")).toBeInTheDocument();
   });
 
-  it("DR-03: caps repeated WS 4001 silent /api/auth/me re-checks instead of looping indefinitely", async () => {
+  it("DR-03: caps repeated WS 4001 silent /api/v1/auth/me re-checks instead of looping indefinitely", async () => {
     interface FakeSocket {
       onopen: (() => void) | null;
       onmessage: ((e: { data: string }) => void) | null;
@@ -463,7 +463,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
     let meCalls = 0;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         meCalls += 1;
         return new Response(
           JSON.stringify({
@@ -481,7 +481,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households")) {
+      if (url.endsWith("/api/v1/households")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -514,7 +514,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
     expect(await screen.findByText("Role:owner")).toBeInTheDocument();
     expect(meCalls).toBe(1);
 
-    // Fire 4 consecutive 4001 closes while /api/auth/me stays 200 — capped at 2 re-checks (total 3)
+    // Fire 4 consecutive 4001 closes while /api/v1/auth/me stays 200 — capped at 2 re-checks (total 3)
     for (let i = 0; i < 4; i += 1) {
       const latest = sockets[sockets.length - 1]!;
       await act(async () => {
@@ -530,7 +530,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
   it("MembersPage allows a regular member to leave the household via confirmation dialog", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -547,7 +547,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households")) {
+      if (url.endsWith("/api/v1/households")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -566,7 +566,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households/hh-1/members") && (!init?.method || init.method === "GET")) {
+      if (url.endsWith("/api/v1/households/hh-1/members") && (!init?.method || init.method === "GET")) {
         return new Response(
           JSON.stringify({
             success: true,
@@ -578,7 +578,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/households/hh-1/members/member-1") && init?.method === "DELETE") {
+      if (url.endsWith("/api/v1/households/hh-1/members/member-1") && init?.method === "DELETE") {
         return new Response(JSON.stringify({ success: true, data: { removed: true } }), { status: 200 });
       }
       return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
@@ -606,7 +606,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
 
     expect(await screen.findByText("Households Directory")).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining("/api/households/hh-1/members/member-1"),
+      expect.stringContaining("/api/v1/households/hh-1/members/member-1"),
       expect.objectContaining({ method: "DELETE" })
     );
   });
@@ -615,7 +615,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
     const mockForRole = (role: "owner" | "admin" | "member") =>
       vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
         const url = String(input);
-        if (url.includes("/api/auth/me")) {
+        if (url.includes("/api/v1/auth/me")) {
           return new Response(
             JSON.stringify({
               success: true,
@@ -632,7 +632,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
             { status: 200 }
           );
         }
-        if (url.endsWith("/api/households")) {
+        if (url.endsWith("/api/v1/households")) {
           return new Response(
             JSON.stringify({
               success: true,
@@ -702,7 +702,7 @@ describe("DEF-07 & DEF-08 — WebSocket Revocation/Role Sync & Member Self-Leave
   it("HouseholdOnboardingPage pre-fills invite token from ?token= query param", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input);
-      if (url.includes("/api/auth/me")) {
+      if (url.includes("/api/v1/auth/me")) {
         return new Response(
           JSON.stringify({
             success: true,

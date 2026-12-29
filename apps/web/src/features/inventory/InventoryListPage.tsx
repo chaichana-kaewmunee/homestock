@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  Plus,
+  Printer,
+  RotateCcw,
+  ScanBarcode,
+  Search,
+  X,
+} from "lucide-react";
+import { BarcodeScannerModal } from "../../components/BarcodeScannerModal";
 import type {
   CategoryDTO,
   InventoryItemDTO,
@@ -17,7 +28,7 @@ import {
   Select,
   Skeleton,
 } from "../../components/ui/index";
-import { apiRequest, ApiClientError } from "../../lib/api";
+import { apiRequest, ApiClientError, downloadCsv } from "../../lib/api";
 import { useApp } from "../../lib/context";
 
 export function InventoryListPage() {
@@ -29,6 +40,8 @@ export function InventoryListPage() {
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [barcodeFilter, setBarcodeFilter] = useState("");
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [categoryId, setCategoryId] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
   const [expiryStatus, setExpiryStatus] = useState(
@@ -83,6 +96,7 @@ export function InventoryListPage() {
       sortDir,
     });
     if (search) params.set("search", search);
+    if (barcodeFilter) params.set("barcode", barcodeFilter);
     if (categoryId) params.set("categoryId", categoryId);
     if (locationFilter) params.set("location", locationFilter);
     if (expiryStatus) params.set("expiryStatus", expiryStatus);
@@ -116,6 +130,7 @@ export function InventoryListPage() {
     activeHousehold,
     page,
     search,
+    barcodeFilter,
     categoryId,
     locationFilter,
     expiryStatus,
@@ -155,6 +170,7 @@ export function InventoryListPage() {
 
   const hasFilters = Boolean(
     search ||
+      barcodeFilter ||
       categoryId ||
       locationFilter ||
       expiryStatus ||
@@ -165,6 +181,7 @@ export function InventoryListPage() {
   const clearFilters = () => {
     setSearchInput("");
     setSearch("");
+    setBarcodeFilter("");
     setCategoryId("");
     setLocationFilter("");
     setExpiryStatus("");
@@ -174,19 +191,61 @@ export function InventoryListPage() {
     setSearchParams({});
   };
 
+  const handleExportCsv = () => {
+    if (!activeHousehold) return;
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (barcodeFilter) params.set("barcode", barcodeFilter);
+    if (categoryId) params.set("categoryId", categoryId);
+    if (locationFilter) params.set("location", locationFilter);
+    if (expiryStatus) params.set("expiryStatus", expiryStatus);
+    if (lowStockOnly) params.set("lowStockOnly", "true");
+    if (includeArchived) params.set("includeArchived", "true");
+    void downloadCsv(
+      `/api/households/${activeHousehold.id}/inventory/export?${params.toString()}`,
+      "homestock-inventory.csv"
+    ).catch((err) =>
+      setError(
+        err instanceof ApiClientError ? err.message : "Unable to export CSV."
+      )
+    );
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Inventory"
         subtitle="Track quantities, storage locations, and upcoming expiration dates."
         actions={
-          <Link to="/inventory/new">
-            <Button>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add item
+          <>
+            <Button variant="secondary" onClick={() => setScannerOpen(true)}>
+              <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+              Scan barcode
             </Button>
-          </Link>
+            <Button variant="secondary" onClick={handleExportCsv}>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Export CSV
+            </Button>
+            <Button variant="secondary" onClick={() => window.print()}>
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              Print / PDF
+            </Button>
+            <Link to="/inventory/new">
+              <Button>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add item
+              </Button>
+            </Link>
+          </>
         }
+      />
+      <BarcodeScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={(code) => {
+          setPage(1);
+          setBarcodeFilter(code);
+        }}
       />
 
       <Card className="p-4 space-y-3">

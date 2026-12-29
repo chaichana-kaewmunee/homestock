@@ -156,6 +156,19 @@ const nonNegativeThresholdSchema = z
   .min(0, "Low stock threshold cannot be negative")
   .max(MAX_QUANTITY);
 
+const nonNegativePriceSchema = z
+  .number()
+  .finite()
+  .min(0, "Unit price cannot be negative")
+  .max(MAX_QUANTITY);
+
+const barcodeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z0-9\-_.]+$/, "Barcode may only contain letters, digits, -, _, and .");
+
 export const createInventoryItemSchema = z
   .object({
     name: z.string().trim().min(1).max(160),
@@ -166,6 +179,8 @@ export const createInventoryItemSchema = z
     lowStockThreshold: nonNegativeThresholdSchema.default(0),
     purchaseDate: dateOnlySchema.nullable().optional(),
     expiryDate: dateOnlySchema.nullable().optional(),
+    barcode: barcodeSchema.nullable().optional(),
+    unitPrice: nonNegativePriceSchema.nullable().optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
   })
   .refine(
@@ -190,6 +205,8 @@ export const updateInventoryItemSchema = z
     lowStockThreshold: nonNegativeThresholdSchema.optional(),
     purchaseDate: dateOnlySchema.nullable().optional(),
     expiryDate: dateOnlySchema.nullable().optional(),
+    barcode: barcodeSchema.nullable().optional(),
+    unitPrice: nonNegativePriceSchema.nullable().optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
     version: z.number().int().min(1).optional(),
   })
@@ -253,6 +270,7 @@ export const consumeInventoryQuantitySchema = z.object({
 
 export const inventoryListQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(120).optional(),
+  barcode: z.string().trim().max(64).optional(),
   categoryId: uuidSchema.optional(),
   location: z.string().trim().max(100).optional(),
   expiryStatus: z.enum(EXPIRY_STATUSES).optional(),

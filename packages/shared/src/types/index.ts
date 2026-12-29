@@ -112,6 +112,8 @@ export interface InventoryItemDTO {
   expiryDate: string | null;
   expiryStatus: ExpiryStatus;
   daysUntilExpiry: number | null;
+  barcode?: string | null;
+  unitPrice?: number | null;
   notes: string | null;
   version?: number;
   archivedAt: string | null;
@@ -190,7 +192,25 @@ export interface DashboardSummaryDTO {
   lowStock: number;
   shoppingListPending: number;
   unreadNotifications: number;
+  totalStockValue?: number;
+  expiredStockValue?: number;
   recentActivity: InventoryMovementDTO[];
   timezone: string;
   todayLocal: string;
+}
+
+export interface WorkerJobFailureDTO {
+  id: string;
+  jobType: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface WorkerStatusDTO {
+  pending: number;
+  processing: number;
+  failed: number;
+  recentFailures: WorkerJobFailureDTO[];
 }

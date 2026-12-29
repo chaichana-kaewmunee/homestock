@@ -31,6 +31,36 @@ export function createIdempotencyKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
 }
 
+export function toApiV1Path(path: string): string {
+  if (path.startsWith("/api/v1/") || path === "/api/v1") return path;
+  if (path.startsWith("/api/")) return `/api/v1/${path.slice(5)}`;
+  return path;
+}
+
+export async function downloadCsv(path: string, filename: string): Promise<void> {
+  const response = await fetch(toApiV1Path(path), {
+    method: "GET",
+    headers: { "X-Requested-With": "XMLHttpRequest" },
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw new ApiClientError(
+      response.status,
+      "INTERNAL_SERVER_ERROR",
+      response.statusText || "Export failed"
+    );
+  }
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
 export async function apiRequest<T, M = PaginationMeta | null>(
   path: string,
   options: RequestInit & { idempotencyKey?: string } = {}
@@ -45,7 +75,7 @@ export async function apiRequest<T, M = PaginationMeta | null>(
   }
   headers.set("X-Requested-With", "XMLHttpRequest");
 
-  const response = await fetch(path, {
+  const response = await fetch(toApiV1Path(path), {
     ...fetchOptions,
     headers,
     credentials: "include",
