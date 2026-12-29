@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { config } from "../config/env";
 import { logger } from "./logger";
 
@@ -40,10 +41,20 @@ export async function reportError(event: ErrorReportEvent): Promise<boolean> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
     try {
+      const rawBody = JSON.stringify(payload);
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (config.webhookSigningSecret) {
+        const sig = createHmac("sha256", config.webhookSigningSecret)
+          .update(rawBody)
+          .digest("hex");
+        headers["X-HomeStock-Signature"] = `sha256=${sig}`;
+      }
       const res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers,
+        body: rawBody,
         signal: controller.signal,
       });
       if (!res.ok) {

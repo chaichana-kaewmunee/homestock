@@ -7,7 +7,8 @@ import {
 } from "@homestock/shared";
 import { AppError } from "../../lib/errors";
 import { ok, okPaged } from "../../lib/response";
-import { getRequestMeta, requireAuth } from "../../middleware/auth";
+import { getClientIp, getRequestMeta, requireAuth } from "../../middleware/auth";
+import { distributedRateLimiter } from "../../security/rate-limiter";
 import { invitationService } from "./service";
 
 export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
@@ -85,6 +86,14 @@ export const invitationRoutes = new Elysia({ tags: ["Invitations"] })
   )
   .post("/api/invitations/accept", async ({ body, request, server }) => {
     const auth = await requireAuth(request);
+    const clientIp = getClientIp(request, server);
+    const [userLimit, ipLimit] = await Promise.all([
+      distributedRateLimiter.check(`invite:accept:user:${auth.user.id}`, 20, 60),
+      distributedRateLimiter.check(`invite:accept:ip:${clientIp}`, 30, 60),
+    ]);
+    if (!userLimit.allowed || !ipLimit.allowed) {
+      throw AppError.rateLimited();
+    }
     const parsed = acceptInvitationSchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation("Invalid invitation token");

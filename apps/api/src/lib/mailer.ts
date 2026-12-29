@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { config } from "../config/env";
 import { logger } from "./logger";
 
@@ -41,16 +42,26 @@ async function sendViaWebhook(message: EmailMessage): Promise<{ delivered: boole
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), MAIL_TIMEOUT_MS);
     try {
+      const rawBody = JSON.stringify({
+        from: config.mailFrom,
+        to: message.to,
+        subject: message.subject,
+        text: message.text,
+        ...(message.html ? { html: message.html } : {}),
+      });
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (config.webhookSigningSecret) {
+        const sig = createHmac("sha256", config.webhookSigningSecret)
+          .update(rawBody)
+          .digest("hex");
+        headers["X-HomeStock-Signature"] = `sha256=${sig}`;
+      }
       const res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          from: config.mailFrom,
-          to: message.to,
-          subject: message.subject,
-          text: message.text,
-          ...(message.html ? { html: message.html } : {}),
-        }),
+        headers,
+        body: rawBody,
         signal: controller.signal,
       });
       if (!res.ok) {

@@ -49,6 +49,7 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? undefined : v === "true")),
   ERROR_REPORTING_WEBHOOK_URL: z.string().url().optional(),
   MAIL_WEBHOOK_URL: z.string().url().optional(),
+  WEBHOOK_SIGNING_SECRET: z.string().min(16).optional(),
   MAIL_FROM: z.string().min(3).max(255).default("noreply@homestock.local"),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(120).default(30),
 });
@@ -82,6 +83,7 @@ export interface AppConfig {
   enableOpenapi: boolean;
   errorReportingWebhookUrl?: string;
   mailWebhookUrl?: string;
+  webhookSigningSecret?: string;
   mailFrom: string;
   passwordResetTtlMinutes: number;
 }
@@ -171,6 +173,7 @@ function loadConfig(): AppConfig {
     enableOpenapi: raw.ENABLE_OPENAPI ?? !isProduction,
     errorReportingWebhookUrl: raw.ERROR_REPORTING_WEBHOOK_URL,
     mailWebhookUrl: raw.MAIL_WEBHOOK_URL,
+    webhookSigningSecret: raw.WEBHOOK_SIGNING_SECRET,
     mailFrom: raw.MAIL_FROM,
     passwordResetTtlMinutes: raw.PASSWORD_RESET_TTL_MINUTES,
   };

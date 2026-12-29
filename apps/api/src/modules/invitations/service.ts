@@ -131,23 +131,28 @@ export const invitationService = {
         })
         .returning();
 
+      if (row) {
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId,
+            action: "invitation.created",
+            resourceType: "invitation",
+            resourceId: row.id,
+            metadata: { invitedEmail, role: input.role, expiresAt: expiresAt.toISOString() },
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
+      }
+
       return row;
     });
 
     if (!created) {
       throw AppError.internal("Failed to create invitation");
     }
-
-    await auditLogService.record({
-      householdId,
-      actorUserId,
-      action: "invitation.created",
-      resourceType: "invitation",
-      resourceId: created.id,
-      metadata: { invitedEmail, role: input.role, expiresAt: expiresAt.toISOString() },
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
 
     // Best-effort outbound email notification when MAIL_WEBHOOK_URL is configured (CW-09)
     void mailer.sendInvitationEmail({
@@ -176,31 +181,38 @@ export const invitationService = {
       "members:invite"
     );
 
-    const [revoked] = await db
-      .update(invitations)
-      .set({ revokedAt: new Date() })
-      .where(
-        and(
-          eq(invitations.id, invitationId),
-          eq(invitations.householdId, householdId),
-          isNull(invitations.acceptedAt),
-          isNull(invitations.revokedAt)
+    const revoked = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(invitations)
+        .set({ revokedAt: new Date() })
+        .where(
+          and(
+            eq(invitations.id, invitationId),
+            eq(invitations.householdId, householdId),
+            isNull(invitations.acceptedAt),
+            isNull(invitations.revokedAt)
+          )
         )
-      )
-      .returning();
+        .returning();
 
-    if (!revoked) {
-      throw AppError.notFound("Active invitation not found");
-    }
+      if (!row) {
+        throw AppError.notFound("Active invitation not found");
+      }
 
-    await auditLogService.record({
-      householdId,
-      actorUserId,
-      action: "invitation.revoked",
-      resourceType: "invitation",
-      resourceId: invitationId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId,
+          action: "invitation.revoked",
+          resourceType: "invitation",
+          resourceId: invitationId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
+
+      return row;
     });
 
     return toInvitationDTO(revoked);
@@ -306,18 +318,21 @@ export const invitationService = {
         throw AppError.conflict("You are already a member of this household");
       }
 
-      return claimed;
-    });
+      await auditLogService.record(
+        {
+          householdId: claimed.householdId,
+          actorUserId: user.id,
+          action: "invitation.accepted",
+          resourceType: "invitation",
+          resourceId: claimed.id,
+          metadata: { role: claimed.role },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
 
-    await auditLogService.record({
-      householdId: accepted.householdId,
-      actorUserId: user.id,
-      action: "invitation.accepted",
-      resourceType: "invitation",
-      resourceId: accepted.id,
-      metadata: { role: accepted.role },
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      return claimed;
     });
 
     wsHub.publishToHousehold(accepted.householdId, "household.member.updated", {
