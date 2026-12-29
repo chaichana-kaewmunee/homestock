@@ -516,10 +516,10 @@ describe("WebSocket Connection Limit & Isolation", () => {
     const authRoutesText = await Bun.file(
       `${import.meta.dir}/../../src/modules/auth/routes.ts`
     ).text();
-    expect(authRoutesText).toContain("auth:login:ip:${clientIp}:email:${parsed.data.email}");
-    expect(authRoutesText).toContain("auth:forgot:ip:${clientIp}:email:${parsed.data.email}");
-    expect(authRoutesText).not.toContain("`auth:login:email:${parsed.data.email}`");
-    expect(authRoutesText).not.toContain("`auth:forgot:email:${parsed.data.email}`");
+    expect(authRoutesText).toMatch(/auth:login:ip:\$\{clientIp\}:email:\$\{parsed\.data\.email\}/);
+    expect(authRoutesText).toMatch(/auth:forgot:ip:\$\{clientIp\}:email:\$\{parsed\.data\.email\}/);
+    expect(authRoutesText).not.toMatch(/`auth:login:email:\$\{parsed\.data\.email\}`/);
+    expect(authRoutesText).not.toMatch(/`auth:forgot:email:\$\{parsed\.data\.email\}`/);
   });
 
   it("HS-05: handles multi-hop Vercel rewrite -> Railway proxy X-Forwarded-For and IPv6 tokens", () => {

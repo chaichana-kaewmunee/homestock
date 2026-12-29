@@ -1,6 +1,29 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 
 const uid = () => `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+
+const TEST_DB_URL =
+  process.env.TEST_DATABASE_URL ??
+  "postgresql://homestock:homestock_test_password@localhost:55432/homestock_test";
+
+// HS-01: E2E environments do not configure an outbound email provider, so verify
+// the test member's email directly in the disposable test DB before accept.
+function markEmailVerifiedInTestDb(email: string): void {
+  execFileSync(
+    "bun",
+    [
+      "-e",
+      "import postgres from 'postgres'; const sql = postgres(process.env.TEST_DATABASE_URL); await sql.unsafe('UPDATE users SET email_verified_at = NOW() WHERE email = $1', [process.argv[1]]); await sql.end();",
+      email,
+    ],
+    {
+      cwd: "apps/api",
+      env: { ...process.env, TEST_DATABASE_URL: TEST_DB_URL },
+      stdio: "pipe",
+    }
+  );
+}
 
 test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
   test("Error handling: rejects invalid login credentials and protects routes", async ({
@@ -217,6 +240,8 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await memberPage.getByLabel("Email").fill(memberEmail);
       await memberPage.getByLabel("Password").fill("StrongPass1!");
       await memberPage.getByRole("button", { name: "Create account" }).click();
+      await expect(memberPage).toHaveURL(/\/households/);
+      markEmailVerifiedInTestDb(memberEmail);
       await memberPage.getByLabel("Invitation token").fill(inviteToken);
       await memberPage
         .getByRole("button", { name: "Accept invitation" })
@@ -366,6 +391,8 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await memberPage.getByLabel("Email").fill(memberEmail);
       await memberPage.getByLabel("Password").fill("StrongPass1!");
       await memberPage.getByRole("button", { name: "Create account" }).click();
+      await expect(memberPage).toHaveURL(/\/households/);
+      markEmailVerifiedInTestDb(memberEmail);
       await memberPage.getByLabel("Invitation token").fill(token);
       await memberPage.getByRole("button", { name: "Accept invitation" }).click();
       await expect(memberPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
@@ -442,7 +469,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
     await page.getByRole("link", { name: "Add item" }).click();
     await page.getByRole("button", { name: /Scan barcode/i }).click();
     await expect(page.getByRole("dialog")).toContainText(/Scan barcode/i);
-    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
 
     const collected = await page.evaluate(
       () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
