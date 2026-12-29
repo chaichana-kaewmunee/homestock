@@ -15,9 +15,11 @@ import {
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 export function NotificationsPage() {
   const { activeHousehold, lastWsEvent, notifyReadStateChanged } = useApp();
+  const { t } = useI18n();
   const [items, setItems] = useState<NotificationDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState<PaginationMeta | null>(null);
@@ -146,11 +148,11 @@ export function NotificationsPage() {
   return (
     <div className="space-y-6 max-w-4xl">
       <PageHeader
-        title="Notifications"
-        subtitle="Stay informed about expiring items and low stock."
+        title={t("notifications.title")}
+        subtitle={t("notifications.subtitle")}
         actions={
           <Button variant="secondary" size="sm" onClick={() => void markAllRead()}>
-            Mark all read
+            {t("notifications.markAllRead")}
           </Button>
         }
       />
@@ -160,7 +162,7 @@ export function NotificationsPage() {
       {prefs && (
         <Card className="p-5">
           <h2 className="text-sm font-semibold text-stone-900 mb-3">
-            Alert Preferences
+            {t("notifications.preferences")}
           </h2>
           <div className="flex flex-wrap gap-6 text-sm">
             {(
@@ -269,7 +271,7 @@ export function NotificationsPage() {
         <Card className="p-5 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-stone-900">
-              Notification worker status
+              {t("notifications.workerStatus")}
             </h2>
             <p className="text-xs text-stone-500">
               Background delivery queue for this household (Owner / Admin only).

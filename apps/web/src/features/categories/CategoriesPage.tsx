@@ -26,6 +26,7 @@ import {
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 const CATEGORY_ICONS = [
   { key: "package", label: "Package", Icon: Package },
@@ -47,6 +48,7 @@ function renderCategoryIcon(iconKey: string) {
 
 export function CategoriesPage() {
   const { activeHousehold } = useApp();
+  const { t } = useI18n();
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
@@ -182,8 +184,8 @@ export function CategoriesPage() {
   return (
     <div className="space-y-6 max-w-3xl">
       <PageHeader
-        title="Categories"
-        subtitle="Organize your household inventory by category."
+        title={t("categories.title")}
+        subtitle={t("categories.subtitle")}
       />
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
       {feedback && (

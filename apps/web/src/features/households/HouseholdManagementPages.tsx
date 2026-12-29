@@ -21,12 +21,16 @@ import {
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 export function MembersPage() {
   const { activeHousehold, user, refreshHouseholds, lastWsEvent } = useApp();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [members, setMembers] = useState<HouseholdMemberDTO[]>([]);
   const [invitations, setInvitations] = useState<InvitationDTO[]>([]);
+  const [inviteMeta, setInviteMeta] = useState<PaginationMeta | null>(null);
+  const [invitePage, setInvitePage] = useState(1);
   const [auditLogs, setAuditLogs] = useState<AuditLogDTO[]>([]);
   const [auditMeta, setAuditMeta] = useState<PaginationMeta | null>(null);
   const [auditPage, setAuditPage] = useState(1);
@@ -74,14 +78,15 @@ export function MembersPage() {
 
       if (canManage) {
         const [iRes, aRes] = await Promise.all([
-          apiRequest<InvitationDTO[]>(
-            `/api/households/${activeHousehold.id}/invitations`
+          apiRequest<InvitationDTO[], PaginationMeta>(
+            `/api/households/${activeHousehold.id}/invitations?page=${invitePage}&pageSize=20`
           ),
           apiRequest<AuditLogDTO[], PaginationMeta>(
             `/api/households/${activeHousehold.id}/audit-logs?page=${auditPage}&pageSize=20`
           ),
         ]);
         setInvitations(iRes.data);
+        setInviteMeta(iRes.meta);
         setAuditLogs(aRes.data);
         setAuditMeta(aRes.meta);
       }
@@ -94,7 +99,7 @@ export function MembersPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeHousehold, canManage, auditPage]);
+  }, [activeHousehold, canManage, invitePage, auditPage]);
 
   useEffect(() => {
     void load();
@@ -382,17 +387,42 @@ export function MembersPage() {
                         variant="ghost"
                         onClick={() => void revokeInvite(inv.id)}
                       >
-                        Revoke
+                        {t("common.revoke")}
                       </Button>
                     )}
                   </div>
                 ))}
               </div>
             )}
+            {inviteMeta && inviteMeta.totalPages > 1 && (
+              <div className="mt-4 flex items-center justify-between border-t border-stone-200 pt-3 text-sm">
+                <span className="text-stone-600 tabular-nums">
+                  Page {inviteMeta.page} of {inviteMeta.totalPages} ({inviteMeta.total} invitations)
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={invitePage <= 1}
+                    onClick={() => setInvitePage((p) => p - 1)}
+                  >
+                    {t("common.previous")}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={invitePage >= inviteMeta.totalPages}
+                    onClick={() => setInvitePage((p) => p + 1)}
+                  >
+                    {t("common.next")}
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
 
           <Card className="p-6">
-            <h2 className="text-base font-semibold mb-4">Audit Logs</h2>
+            <h2 className="text-base font-semibold mb-4">{t("members.auditLogs")}</h2>
             <div className="divide-y divide-stone-100 text-sm">
               {auditLogs.map((log) => (
                 <div
@@ -513,6 +543,7 @@ export function MembersPage() {
 
 export function HouseholdSettingsPage() {
   const { activeHousehold, refreshHouseholds } = useApp();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [name, setName] = useState(activeHousehold?.name ?? "");
   const [timezone, setTimezone] = useState(
@@ -592,7 +623,7 @@ export function HouseholdSettingsPage() {
 
   return (
     <div className="max-w-2xl space-y-6">
-      <PageHeader title="Household Settings" subtitle={activeHousehold?.name} />
+      <PageHeader title={t("settings.title")} subtitle={activeHousehold?.name} />
       {message && (
         <Alert
           variant={message.variant}

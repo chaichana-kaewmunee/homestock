@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Check, Link2, Pencil, Trash2 } from "lucide-react";
-import type { ShoppingItemDTO, ShoppingItemStatus } from "@homestock/shared";
+import type {
+  RestockResultDTO,
+  ShoppingItemDTO,
+  ShoppingItemStatus,
+} from "@homestock/shared";
 import {
   Alert,
   Button,
@@ -19,11 +23,15 @@ import {
   createIdempotencyKey,
 } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 type FilterStatus = "all" | ShoppingItemStatus;
 
 export function ShoppingListPage() {
   const { activeHousehold, lastWsEvent } = useApp();
+  const { t } = useI18n();
+  const [restocking, setRestocking] = useState(false);
+  const [restockFeedback, setRestockFeedback] = useState<string | null>(null);
   const [items, setItems] = useState<ShoppingItemDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<FilterStatus>("all");
@@ -197,13 +205,57 @@ export function ShoppingListPage() {
     }
   };
 
+  const handleSmartRestock = async () => {
+    if (!activeHousehold) return;
+    setError(null);
+    setRestockFeedback(null);
+    setRestocking(true);
+    try {
+      const res = await apiRequest<RestockResultDTO>(
+        `/api/households/${activeHousehold.id}/inventory/restock-to-shopping-list`,
+        { method: "POST" }
+      );
+      setRestockFeedback(
+        res.data.addedCount > 0
+          ? `Added ${res.data.addedCount} item(s) to shopping list${res.data.skippedCount > 0 ? ` (${res.data.skippedCount} already pending)` : ""}.`
+          : "All low-stock or expired items are already on your shopping list."
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to add restock items."
+      );
+    } finally {
+      setRestocking(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-3xl">
       <PageHeader
-        title="Shopping List"
-        subtitle="Keep track of items to buy for your household."
+        title={t("shopping.title")}
+        subtitle={t("shopping.subtitle")}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={restocking}
+            onClick={() => void handleSmartRestock()}
+          >
+            {restocking ? "Adding..." : t("shopping.restock")}
+          </Button>
+        }
       />
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {restockFeedback && (
+        <Alert
+          variant="success"
+          message={restockFeedback}
+          onDismiss={() => setRestockFeedback(null)}
+        />
+      )}
 
       <Card className="p-5">
         <form onSubmit={handleAdd} className="space-y-3">

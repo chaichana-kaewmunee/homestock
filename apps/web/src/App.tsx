@@ -25,6 +25,7 @@ import { InventoryListPage } from "./features/inventory/InventoryListPage";
 import { NotificationsPage } from "./features/notifications/NotificationsPage";
 import { ShoppingListPage } from "./features/shopping-list/ShoppingListPage";
 import { AppProvider, useApp } from "./lib/context";
+import { useI18n } from "./lib/i18n";
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, authLoading } = useApp();
@@ -39,7 +40,7 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function RoleRoute({
+export function RoleRoute({
   allowed,
   children,
 }: {
@@ -47,14 +48,15 @@ function RoleRoute({
   children: ReactNode;
 }) {
   const { activeHousehold } = useApp();
+  const { t } = useI18n();
   if (!activeHousehold || !allowed.includes(activeHousehold.role)) {
     return (
       <EmptyState
-        title="Access denied"
+        title={t("common.accessDenied")}
         description="You do not have permission to view this page in the active household. Contact an owner or admin if you need access."
         action={
           <Link to="/">
-            <Button variant="secondary">Back to dashboard</Button>
+            <Button variant="secondary">{t("common.backToDashboard")}</Button>
           </Link>
         }
       />

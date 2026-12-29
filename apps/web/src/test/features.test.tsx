@@ -3,10 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocation } from "react-router-dom";
+import { RoleRoute } from "../App";
 import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { CalendarPage } from "../features/calendar/CalendarPage";
 import { CategoriesPage } from "../features/categories/CategoriesPage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
+import { InventoryFormPage } from "../features/inventory/InventoryFormPage";
 import { InventoryListPage } from "../features/inventory/InventoryListPage";
 import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { ShoppingListPage } from "../features/shopping-list/ShoppingListPage";
@@ -448,5 +450,115 @@ describe("Phase A-C Feature Components — Behavior", () => {
     const langBtn = screen.getByRole("button", { name: "Dashboard" });
     await user.click(langBtn);
     expect(screen.getByRole("button", { name: "แดชบอร์ด" })).toBeInTheDocument();
+  });
+
+  it("InventoryFormPage: auto-fills item name from barcode lookup", async () => {
+    mockAuthenticatedFetch((url) => {
+      if (url.includes("/categories")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/inventory/barcode-lookup/8850123456789")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              found: true,
+              barcode: "8850123456789",
+              name: "Organic Soy Milk",
+              brand: "ThaiFarm",
+              quantityText: "1 L",
+              source: "openfoodfacts",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return null;
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/inventory/new"]}>
+        <AppProvider>
+          <InventoryFormPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const barcodeInput = await screen.findByLabelText("Barcode");
+    await user.type(barcodeInput, "8850123456789");
+    await user.click(screen.getByRole("button", { name: "Auto-fill" }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Item name")).toHaveValue("Organic Soy Milk");
+    });
+    expect(
+      screen.getByText("Found: Organic Soy Milk (ThaiFarm) [openfoodfacts]")
+    ).toBeInTheDocument();
+  });
+
+  it("RoleRoute: displays Access denied view when member lacks permission", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "user-m",
+                name: "Member User",
+                email: "member@example.com",
+                isActive: true,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/households")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "hh-m",
+                name: "Member Home",
+                timezone: "Asia/Bangkok",
+                expiringSoonDays: 7,
+                role: "member",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ success: true, data: [] }), {
+        status: 200,
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/categories"]}>
+        <AppProvider>
+          <RoleRoute allowed={["owner", "admin"]}>
+            <div>Protected Admin Content</div>
+          </RoleRoute>
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("Access denied")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Protected Admin Content")
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Back to dashboard" })
+    ).toHaveAttribute("href", "/");
   });
 });

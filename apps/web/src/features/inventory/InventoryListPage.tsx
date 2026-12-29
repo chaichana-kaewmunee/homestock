@@ -16,6 +16,7 @@ import type {
   CategoryDTO,
   InventoryItemDTO,
   PaginationMeta,
+  RestockResultDTO,
 } from "@homestock/shared";
 import {
   Alert,
@@ -30,9 +31,12 @@ import {
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError, downloadCsv } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 export function InventoryListPage() {
   const { activeHousehold, lastWsEvent } = useApp();
+  const { t } = useI18n();
+  const [restocking, setRestocking] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<InventoryItemDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
@@ -211,29 +215,62 @@ export function InventoryListPage() {
     );
   };
 
+  const handleSmartRestock = async () => {
+    if (!activeHousehold) return;
+    setError(null);
+    setFeedback(null);
+    setRestocking(true);
+    try {
+      const res = await apiRequest<RestockResultDTO>(
+        `/api/households/${activeHousehold.id}/inventory/restock-to-shopping-list`,
+        { method: "POST" }
+      );
+      setFeedback(
+        res.data.addedCount > 0
+          ? `Added ${res.data.addedCount} item(s) to shopping list${res.data.skippedCount > 0 ? ` (${res.data.skippedCount} already pending)` : ""}.`
+          : "All low-stock or expired items are already on your shopping list."
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to add restock items."
+      );
+    } finally {
+      setRestocking(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Inventory"
-        subtitle="Track quantities, storage locations, and upcoming expiration dates."
+        title={t("inventory.title")}
+        subtitle={t("inventory.subtitle")}
         actions={
           <>
+            <Button
+              variant="secondary"
+              disabled={restocking}
+              onClick={() => void handleSmartRestock()}
+            >
+              {restocking ? "Adding..." : t("inventory.restock")}
+            </Button>
             <Button variant="secondary" onClick={() => setScannerOpen(true)}>
               <ScanBarcode className="h-4 w-4" aria-hidden="true" />
-              Scan barcode
+              {t("inventory.scanBarcode")}
             </Button>
             <Button variant="secondary" onClick={handleExportCsv}>
               <Download className="h-4 w-4" aria-hidden="true" />
-              Export CSV
+              {t("inventory.exportCsv")}
             </Button>
             <Button variant="secondary" onClick={() => window.print()}>
               <Printer className="h-4 w-4" aria-hidden="true" />
-              Print / PDF
+              {t("inventory.printPdf")}
             </Button>
             <Link to="/inventory/new">
               <Button>
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Add item
+                {t("inventory.addItem")}
               </Button>
             </Link>
           </>
