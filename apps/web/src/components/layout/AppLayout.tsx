@@ -6,6 +6,7 @@ import {
   Calendar,
   History,
   Home,
+  Languages,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,48 +20,49 @@ import {
 } from "lucide-react";
 import { apiRequest } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n, type MessageKey } from "../../lib/i18n";
 
 interface NavItem {
   to: string;
-  label: string;
+  labelKey: MessageKey;
   icon: typeof LayoutDashboard;
   allowedRoles?: readonly HouseholdRole[];
 }
 
-const ROLE_LABELS: Record<HouseholdRole, string> = {
-  owner: "Owner",
-  admin: "Admin",
-  member: "Member",
+const ROLE_LABEL_KEYS: Record<HouseholdRole, MessageKey> = {
+  owner: "role.owner",
+  admin: "role.admin",
+  member: "role.member",
 };
 
-const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
+const NAV_GROUPS: Array<{ labelKey: MessageKey; items: NavItem[] }> = [
   {
-    label: "Overview",
-    items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard }],
+    labelKey: "nav.group.overview",
+    items: [{ to: "/", labelKey: "nav.dashboard", icon: LayoutDashboard }],
   },
   {
-    label: "Pantry",
+    labelKey: "nav.group.pantry",
     items: [
-      { to: "/inventory", label: "Inventory", icon: Package },
-      { to: "/calendar", label: "Calendar", icon: Calendar },
-      { to: "/movements", label: "History", icon: History },
-      { to: "/shopping-list", label: "Shopping list", icon: ShoppingCart },
+      { to: "/inventory", labelKey: "nav.inventory", icon: Package },
+      { to: "/calendar", labelKey: "nav.calendar", icon: Calendar },
+      { to: "/movements", labelKey: "nav.movements", icon: History },
+      { to: "/shopping-list", labelKey: "nav.shoppingList", icon: ShoppingCart },
       {
         to: "/categories",
-        label: "Categories",
+        labelKey: "nav.categories",
         icon: Tag,
         allowedRoles: ["owner", "admin"],
       },
     ],
   },
   {
-    label: "Household",
+    labelKey: "nav.group.household",
     items: [
-      { to: "/notifications", label: "Notifications", icon: Bell },
-      { to: "/members", label: "Members", icon: Users },
+      { to: "/notifications", labelKey: "nav.notifications", icon: Bell },
+      { to: "/members", labelKey: "nav.members", icon: Users },
       {
         to: "/settings",
-        label: "Settings",
+        labelKey: "nav.settings",
         icon: Settings,
         allowedRoles: ["owner", "admin"],
       },
@@ -79,6 +81,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     notificationsRevision,
     logout,
   } = useApp();
+  const { t, toggleLocale } = useI18n();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const navigate = useNavigate();
@@ -163,10 +166,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
             />
             <span>
               {wsStatus === "connected"
-                ? "Live"
+                ? t("nav.live")
                 : wsStatus === "connecting"
-                  ? "Connecting"
-                  : "Offline"}
+                  ? t("nav.connecting")
+                  : t("nav.offline")}
             </span>
           </div>
         </div>
@@ -179,11 +182,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
               htmlFor="household-switcher"
               className="block text-xs font-medium text-stone-600"
             >
-              Household
+              {t("nav.household")}
             </label>
             {activeHousehold && (
               <span className="inline-flex items-center rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
-                {ROLE_LABELS[activeHousehold.role]}
+                {t(ROLE_LABEL_KEYS[activeHousehold.role])}
               </span>
             )}
           </div>
@@ -213,11 +216,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
           );
           if (visibleItems.length === 0) return null;
           return (
-          <div key={group.label} className="space-y-1">
+          <div key={group.labelKey} className="space-y-1">
             <p className="px-3 text-xs font-medium text-stone-500">
-              {group.label}
+              {t(group.labelKey)}
             </p>
-            {visibleItems.map(({ to, label, icon: Icon }) => (
+            {visibleItems.map(({ to, labelKey, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={to}
@@ -232,7 +235,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1">{label}</span>
+                <span className="flex-1">{t(labelKey)}</span>
                 {to === "/notifications" && unreadCount > 0 && (
                   <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-brand-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white tabular-nums">
                     {unreadCount > 99 ? "99+" : unreadCount}
@@ -247,6 +250,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </nav>
 
       <div className="border-t border-stone-200 p-3 space-y-1">
+        <button
+          type="button"
+          onClick={toggleLocale}
+          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-stone-100 cursor-pointer"
+        >
+          <Languages className="h-4 w-4 text-stone-500" aria-hidden="true" />
+          <span>{t("lang.toggle")}</span>
+        </button>
         <NavLink
           to="/profile"
           onClick={() => setMobileOpen(false)}
@@ -261,7 +272,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
           className="flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-600 hover:bg-[#fef3f2] hover:text-[#b42318] cursor-pointer"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
-          <span>Sign out</span>
+          <span>{t("nav.signOut")}</span>
         </button>
       </div>
     </div>

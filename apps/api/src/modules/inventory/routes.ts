@@ -1,17 +1,28 @@
+import { and, eq, isNull, lte, gt, or, lt, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
 import {
   adjustInventoryQuantitySchema,
   consumeInventoryQuantitySchema,
   createInventoryItemSchema,
+  getLocalDateString,
   inventoryListQuerySchema,
   updateInventoryItemSchema,
   uuidSchema,
 } from "@homestock/shared";
+import { db } from "../../db/client";
+import {
+  households,
+  inventoryItems,
+  shoppingListItems,
+} from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
 import { buildCsv } from "../../lib/csv";
 import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
+import { authorizationService } from "../../security/authorization";
+import { wsHub } from "../../websocket/hub";
+import { lookupBarcodeExternal } from "./barcode-lookup";
 import { inventoryService } from "./service";
 
 function parseUuid(value: string, label: string): string {
@@ -57,6 +68,152 @@ export const inventoryRoutes = new Elysia({
       auth.user.id
     );
     return ok(locations);
+  })
+  .get("/barcode-lookup/:code", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "inventory:view"
+    );
+    const code = decodeURIComponent(params.code).trim();
+    if (!/^[0-9A-Za-z-]{4,64}$/.test(code)) {
+      throw AppError.validation("Invalid barcode format");
+    }
+
+    const [localMatch] = await db
+      .select({
+        name: inventoryItems.name,
+        unit: inventoryItems.unit,
+      })
+      .from(inventoryItems)
+      .where(
+        and(
+          eq(inventoryItems.householdId, householdId),
+          eq(inventoryItems.barcode, code),
+          isNull(inventoryItems.archivedAt)
+        )
+      )
+      .limit(1);
+
+    if (localMatch) {
+      return ok({
+        found: true,
+        barcode: code,
+        name: localMatch.name,
+        brand: null,
+        quantityText: localMatch.unit,
+        source: "local" as const,
+      });
+    }
+
+    const external = await lookupBarcodeExternal(code);
+    return ok(external);
+  })
+  .post("/restock-to-shopping-list", async ({ params, request }) => {
+    const auth = await requireAuth(request);
+    const householdId = parseUuid(params.householdId, "householdId");
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "inventory:view"
+    );
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "shopping:manage"
+    );
+
+    const [household] = await db
+      .select({ timezone: households.timezone })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .limit(1);
+    if (!household) throw AppError.notFound("Household not found");
+
+    const todayLocal = getLocalDateString(household.timezone);
+
+    const result = await db.transaction(async (tx) => {
+      const candidates = await tx
+        .select({
+          id: inventoryItems.id,
+          name: inventoryItems.name,
+          quantity: inventoryItems.quantity,
+          unit: inventoryItems.unit,
+          lowStockThreshold: inventoryItems.lowStockThreshold,
+        })
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.householdId, householdId),
+            isNull(inventoryItems.archivedAt),
+            or(
+              and(
+                gt(inventoryItems.lowStockThreshold, sql`0`),
+                lte(inventoryItems.quantity, inventoryItems.lowStockThreshold)
+              ),
+              lt(inventoryItems.expiryDate, todayLocal)
+            )
+          )
+        );
+
+      if (candidates.length === 0) {
+        return { addedCount: 0, skippedCount: 0 };
+      }
+
+      const existingPending = await tx
+        .select({ inventoryItemId: shoppingListItems.inventoryItemId })
+        .from(shoppingListItems)
+        .where(
+          and(
+            eq(shoppingListItems.householdId, householdId),
+            eq(shoppingListItems.status, "pending")
+          )
+        );
+
+      const pendingSet = new Set(
+        existingPending
+          .map((r) => r.inventoryItemId)
+          .filter((id): id is string => Boolean(id))
+      );
+
+      let addedCount = 0;
+      let skippedCount = 0;
+      for (const item of candidates) {
+        if (pendingSet.has(item.id)) {
+          skippedCount += 1;
+          continue;
+        }
+        const needed = Math.max(
+          1,
+          Math.ceil(Number(item.lowStockThreshold) - Number(item.quantity))
+        );
+        await tx.insert(shoppingListItems).values({
+          householdId,
+          inventoryItemId: item.id,
+          name: item.name,
+          quantity: String(needed),
+          unit: item.unit,
+          status: "pending",
+          notes: "Auto-added by Smart Restock",
+          createdBy: auth.user.id,
+        });
+        pendingSet.add(item.id);
+        addedCount += 1;
+      }
+
+      return { addedCount, skippedCount };
+    });
+
+    if (result.addedCount > 0) {
+      wsHub.publishToHousehold(householdId, "shopping.item.created", {
+        addedCount: result.addedCount,
+        source: "smart_restock",
+      });
+    }
+
+    return ok(result);
   })
   .get("/export", async ({ params, query, request }) => {
     const auth = await requireAuth(request);

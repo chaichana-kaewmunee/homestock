@@ -45,7 +45,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
     await page.getByLabel("Item name").fill("Organic Milk");
     await page.getByLabel("Storage location").fill("Fridge");
     await page.getByLabel("Initial quantity").fill("2");
-    await page.getByLabel("Unit").fill("L");
+    await page.getByLabel("Unit", { exact: true }).fill("L");
     // Compute tomorrow in the household's default Asia/Bangkok timezone
     // so the test never flakes near UTC midnight (when Bangkok is already the next day).
     const tomorrow = new Intl.DateTimeFormat("en-CA", {
@@ -323,7 +323,7 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await ownerPage.getByLabel("Item name").fill("Green Tea");
       await ownerPage.getByLabel("Location").fill("TopCabinet");
       await ownerPage.getByLabel("Quantity").fill("3");
-      await ownerPage.getByLabel("Unit").fill("boxes");
+      await ownerPage.getByLabel("Unit", { exact: true }).fill("boxes");
       await ownerPage.getByRole("button", { name: "Create item" }).click();
       await expect(ownerPage.getByRole("heading", { name: "Green Tea" })).toBeVisible();
 

@@ -1,7 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ScanBarcode } from "lucide-react";
-import type { CategoryDTO, InventoryItemDTO } from "@homestock/shared";
+import type {
+  BarcodeLookupDTO,
+  CategoryDTO,
+  InventoryItemDTO,
+} from "@homestock/shared";
 import { BarcodeScannerModal } from "../../components/BarcodeScannerModal";
 import {
   Alert,
@@ -37,7 +41,34 @@ export function InventoryFormPage() {
   const [barcode, setBarcode] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [lookingUpBarcode, setLookingUpBarcode] = useState(false);
+  const [lookupHint, setLookupHint] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
+
+  const handleBarcodeLookup = async (codeToLookup?: string) => {
+    if (!activeHousehold) return;
+    const code = (codeToLookup ?? barcode).trim();
+    if (!code) return;
+    setLookingUpBarcode(true);
+    setLookupHint(null);
+    try {
+      const res = await apiRequest<BarcodeLookupDTO>(
+        `/api/households/${activeHousehold.id}/inventory/barcode-lookup/${encodeURIComponent(code)}`
+      );
+      if (res.data.found && res.data.name) {
+        if (!name.trim()) setName(res.data.name);
+        setLookupHint(
+          `Found: ${res.data.name}${res.data.brand ? ` (${res.data.brand})` : ""} [${res.data.source}]`
+        );
+      } else {
+        setLookupHint("No product metadata found for this barcode.");
+      }
+    } catch {
+      setLookupHint("Barcode lookup is temporarily unavailable.");
+    } finally {
+      setLookingUpBarcode(false);
+    }
+  };
   const [itemVersion, setItemVersion] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(Boolean(itemId));
@@ -276,24 +307,37 @@ export function InventoryFormPage() {
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Input
-                    label="Barcode"
-                    placeholder="e.g. 8850123456789"
-                    value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
-                  />
+              <div className="space-y-1.5">
+                <div className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <Input
+                      label="Barcode"
+                      placeholder="e.g. 8850123456789"
+                      value={barcode}
+                      onChange={(e) => setBarcode(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-label="Scan barcode"
+                    onClick={() => setScannerOpen(true)}
+                  >
+                    <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+                    Scan
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!barcode.trim() || lookingUpBarcode}
+                    onClick={() => void handleBarcodeLookup()}
+                  >
+                    {lookingUpBarcode ? "Looking up..." : "Auto-fill"}
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  aria-label="Scan barcode"
-                  onClick={() => setScannerOpen(true)}
-                >
-                  <ScanBarcode className="h-4 w-4" aria-hidden="true" />
-                  Scan
-                </Button>
+                {lookupHint && (
+                  <p className="text-xs text-stone-600">{lookupHint}</p>
+                )}
               </div>
               <Input
                 label="Unit price (optional)"
@@ -316,7 +360,10 @@ export function InventoryFormPage() {
           <BarcodeScannerModal
             open={scannerOpen}
             onClose={() => setScannerOpen(false)}
-            onDetected={(code) => setBarcode(code)}
+            onDetected={(code) => {
+              setBarcode(code);
+              void handleBarcodeLookup(code);
+            }}
           />
 
           <div className="flex flex-wrap gap-2 border-t border-stone-200 pt-5">

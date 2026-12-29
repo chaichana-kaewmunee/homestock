@@ -9,7 +9,11 @@ import {
   ShoppingCart,
   TrendingDown,
 } from "lucide-react";
-import type { DashboardSummaryDTO, MovementType } from "@homestock/shared";
+import type {
+  DashboardSummaryDTO,
+  MovementType,
+  RestockResultDTO,
+} from "@homestock/shared";
 import {
   Alert,
   Button,
@@ -20,6 +24,7 @@ import {
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { useI18n } from "../../lib/i18n";
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
   initial_stock: "Initial stock",
@@ -32,9 +37,39 @@ const MOVEMENT_LABELS: Record<MovementType, string> = {
 
 export function DashboardPage() {
   const { activeHousehold, lastWsEvent } = useApp();
+  const { t } = useI18n();
   const [summary, setSummary] = useState<DashboardSummaryDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [restocking, setRestocking] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  const handleSmartRestock = async () => {
+    if (!activeHousehold) return;
+    setError(null);
+    setFeedback(null);
+    setRestocking(true);
+    try {
+      const res = await apiRequest<RestockResultDTO>(
+        `/api/households/${activeHousehold.id}/inventory/restock-to-shopping-list`,
+        { method: "POST" }
+      );
+      setFeedback(
+        res.data.addedCount > 0
+          ? `Added ${res.data.addedCount} item(s) to shopping list${res.data.skippedCount > 0 ? ` (${res.data.skippedCount} already pending)` : ""}.`
+          : "All low-stock or expired items are already on your shopping list."
+      );
+      await load();
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to add restock items."
+      );
+    } finally {
+      setRestocking(false);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!activeHousehold) return;
@@ -154,6 +189,13 @@ export function DashboardPage() {
       />
 
       {error && <Alert message={error} onDismiss={() => setError(null)} />}
+      {feedback && (
+        <Alert
+          variant="success"
+          message={feedback}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
 
       {/* Stock value & waste summary (only displayed when items have unit prices) */}
       {!loading &&
@@ -164,7 +206,7 @@ export function DashboardPage() {
             <Card className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-stone-500">
-                  Total active stock value
+                  {t("dashboard.totalStockValue")}
                 </p>
                 <p className="mt-1 text-xl font-semibold text-stone-900 tabular-nums">
                   {Number(summary.totalStockValue ?? 0).toLocaleString(undefined, {
@@ -178,7 +220,7 @@ export function DashboardPage() {
             <Card className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-medium text-stone-500">
-                  Expired waste value
+                  {t("dashboard.expiredWasteValue")}
                 </p>
                 <p className="mt-1 text-xl font-semibold text-danger-fg tabular-nums">
                   {Number(summary.expiredStockValue ?? 0).toLocaleString(undefined, {
@@ -192,6 +234,66 @@ export function DashboardPage() {
           </div>
         )}
 
+      {/* 6-month value & waste trend chart */}
+      {!loading &&
+        summary?.monthlyTrends &&
+        summary.monthlyTrends.some(
+          (m) => m.addedValue > 0 || m.wasteValue > 0
+        ) && (() => {
+          const maxVal = Math.max(
+            1,
+            ...summary.monthlyTrends.flatMap((m) => [m.addedValue, m.wasteValue])
+          );
+          return (
+            <Card className="p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-stone-900">
+                  {t("dashboard.trendsTitle")}
+                </h2>
+                <div className="flex items-center gap-4 text-xs text-stone-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-brand-600" aria-hidden="true" />
+                    {t("dashboard.addedValue")}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-danger-fg" aria-hidden="true" />
+                    {t("dashboard.wasteValue")}
+                  </span>
+                </div>
+              </div>
+              <div
+                className="grid grid-cols-6 gap-2 sm:gap-4 items-end h-36 pt-2"
+                role="img"
+                aria-label="Monthly added stock value and expired waste trend bar chart"
+              >
+                {summary.monthlyTrends.map((m) => (
+                  <div key={m.month} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                    <div className="flex items-end gap-1 w-full justify-center flex-1">
+                      <div
+                        className="w-3 sm:w-5 rounded-t bg-brand-600 transition-all"
+                        style={{
+                          height: `${Math.max(m.addedValue > 0 ? 4 : 0, Math.round((m.addedValue / maxVal) * 100))}%`,
+                        }}
+                        title={`${m.month} added: ${m.addedValue.toFixed(2)}`}
+                      />
+                      <div
+                        className="w-3 sm:w-5 rounded-t bg-danger-fg transition-all"
+                        style={{
+                          height: `${Math.max(m.wasteValue > 0 ? 4 : 0, Math.round((m.wasteValue / maxVal) * 100))}%`,
+                        }}
+                        title={`${m.month} waste: ${m.wasteValue.toFixed(2)}`}
+                      />
+                    </div>
+                    <span className="text-[11px] text-stone-500 tabular-nums">
+                      {m.month.slice(5)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          );
+        })()}
+
       {/* Priority action strip */}
       {!loading && summary && urgentCount > 0 && (
         <div className="rounded-xl border border-[#fedf89] bg-[#fffaeb] px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -202,7 +304,7 @@ export function DashboardPage() {
             />
             <div>
               <h2 className="text-sm font-semibold text-stone-900">
-                Needs attention in your pantry
+                {t("dashboard.needsAttention")}
               </h2>
               <p className="mt-0.5 text-sm text-stone-700 tabular-nums">
                 {summary.expiredItems > 0 && `${summary.expiredItems} expired`}
@@ -216,20 +318,33 @@ export function DashboardPage() {
               </p>
             </div>
           </div>
-          <Link
-            to={
-              summary.expiredItems > 0
-                ? "/inventory?expiryStatus=expired"
-                : summary.expiringSoon > 0
-                  ? "/inventory?expiryStatus=expiring_soon"
-                  : "/inventory?lowStockOnly=true"
-            }
-          >
-            <Button variant="secondary" size="sm">
-              Review items
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            {(summary.expiredItems > 0 || summary.lowStock > 0) && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={restocking}
+                onClick={() => void handleSmartRestock()}
+              >
+                <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+                {restocking ? "Adding..." : t("dashboard.restock")}
+              </Button>
+            )}
+            <Link
+              to={
+                summary.expiredItems > 0
+                  ? "/inventory?expiryStatus=expired"
+                  : summary.expiringSoon > 0
+                    ? "/inventory?expiryStatus=expiring_soon"
+                    : "/inventory?lowStockOnly=true"
+              }
+            >
+              <Button variant="secondary" size="sm">
+                {t("dashboard.reviewItems")}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </Link>
+          </div>
         </div>
       )}
 

@@ -185,6 +185,26 @@ export interface AuditLogDTO {
   createdAt: string;
 }
 
+export interface MonthlyValueTrendDTO {
+  month: string;
+  addedValue: number;
+  wasteValue: number;
+}
+
+export interface BarcodeLookupDTO {
+  found: boolean;
+  barcode: string;
+  name: string | null;
+  brand: string | null;
+  quantityText: string | null;
+  source: "openfoodfacts" | "local";
+}
+
+export interface RestockResultDTO {
+  addedCount: number;
+  skippedCount: number;
+}
+
 export interface DashboardSummaryDTO {
   totalInventory: number;
   expiringSoon: number;
@@ -194,6 +214,7 @@ export interface DashboardSummaryDTO {
   unreadNotifications: number;
   totalStockValue?: number;
   expiredStockValue?: number;
+  monthlyTrends?: MonthlyValueTrendDTO[];
   recentActivity: InventoryMovementDTO[];
   timezone: string;
   todayLocal: string;

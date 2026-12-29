@@ -1,0 +1,17 @@
+{
+  "name": "HomeStock — Household Inventory & Expiration Tracker",
+  "short_name": "HomeStock",
+  "description": "Track household pantry inventory, expiration dates, notifications, and shopping lists.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#047857",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

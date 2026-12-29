@@ -96,6 +96,12 @@ export function createApp() {
           throw AppError.rateLimited();
         }
       } else if (url.pathname.startsWith("/api/")) {
+        // Soft-deprecate unversioned /api/* transition alias (CW-10 Phase 1).
+        // Requests rewritten from /api/v1/* return early above.
+        if (!url.pathname.startsWith("/api/v1/")) {
+          set.headers.Deprecation = "true";
+          set.headers.Link = `</api/v1${url.pathname.slice(4)}>; rel="successor-version"`;
+        }
         const contentLengthHeader = request.headers.get("content-length");
         if (contentLengthHeader) {
           const parsedLength = Number(contentLengthHeader);

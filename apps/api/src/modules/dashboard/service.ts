@@ -114,6 +114,70 @@ export const dashboardService = {
       .orderBy(desc(inventoryMovements.createdAt))
       .limit(8);
 
+    // 6-month value trends (added value from restock movements & waste value from expired items)
+    const months: string[] = [];
+    const baseYear = Number(todayLocal.slice(0, 4));
+    const baseMonth = Number(todayLocal.slice(5, 7)) - 1;
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(Date.UTC(baseYear, baseMonth - i, 1));
+      months.push(
+        `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+      );
+    }
+    const oldestMonthStart = `${months[0]}-01`;
+
+    const [addedRows, wasteRows] = await Promise.all([
+      db
+        .select({
+          month: sql<string>`to_char(${inventoryMovements.createdAt} AT TIME ZONE ${household.timezone}, 'YYYY-MM')`,
+          total: sql<string>`COALESCE(SUM(${inventoryMovements.quantityChange} * ${inventoryItems.unitPrice}), 0)::text`,
+        })
+        .from(inventoryMovements)
+        .innerJoin(
+          inventoryItems,
+          eq(inventoryMovements.inventoryItemId, inventoryItems.id)
+        )
+        .where(
+          and(
+            eq(inventoryMovements.householdId, householdId),
+            sql`${inventoryMovements.movementType} IN ('initial_stock', 'increase')`,
+            sql`${inventoryMovements.quantityChange} > 0`,
+            sql`${inventoryItems.unitPrice} IS NOT NULL`,
+            sql`${inventoryMovements.createdAt} >= ${oldestMonthStart}::date`
+          )
+        )
+        .groupBy(sql`1`),
+      db
+        .select({
+          month: sql<string>`to_char(${inventoryItems.expiryDate}, 'YYYY-MM')`,
+          total: sql<string>`COALESCE(SUM(${inventoryItems.quantity} * ${inventoryItems.unitPrice}), 0)::text`,
+        })
+        .from(inventoryItems)
+        .where(
+          and(
+            eq(inventoryItems.householdId, householdId),
+            isNull(inventoryItems.archivedAt),
+            sql`${inventoryItems.unitPrice} IS NOT NULL`,
+            sql`${inventoryItems.expiryDate} IS NOT NULL`,
+            sql`${inventoryItems.expiryDate} >= ${oldestMonthStart}::date`,
+            sql`${inventoryItems.expiryDate} < ${todayLocal}::date`
+          )
+        )
+        .groupBy(sql`1`),
+    ]);
+
+    const addedMap = new Map(
+      addedRows.map((r) => [r.month, Number(Number(r.total).toFixed(2))])
+    );
+    const wasteMap = new Map(
+      wasteRows.map((r) => [r.month, Number(Number(r.total).toFixed(2))])
+    );
+    const monthlyTrends = months.map((month) => ({
+      month,
+      addedValue: addedMap.get(month) ?? 0,
+      wasteValue: wasteMap.get(month) ?? 0,
+    }));
+
     return {
       totalInventory: Number(inventoryAgg?.totalInventory ?? 0),
       expiringSoon: Number(inventoryAgg?.expiringSoon ?? 0),
@@ -123,6 +187,7 @@ export const dashboardService = {
       unreadNotifications: Number(unreadNotifs?.total ?? 0),
       totalStockValue: Number(Number(inventoryAgg?.totalStockValue ?? 0).toFixed(2)),
       expiredStockValue: Number(Number(inventoryAgg?.expiredStockValue ?? 0).toFixed(2)),
+      monthlyTrends,
       recentActivity: recentRows.map((r) => ({
         id: r.id,
         householdId: r.householdId,

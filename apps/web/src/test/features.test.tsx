@@ -3,15 +3,28 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useLocation } from "react-router-dom";
+import { BarcodeScannerModal } from "../components/BarcodeScannerModal";
 import { CalendarPage } from "../features/calendar/CalendarPage";
 import { CategoriesPage } from "../features/categories/CategoriesPage";
+import { DashboardPage } from "../features/dashboard/DashboardPage";
 import { InventoryListPage } from "../features/inventory/InventoryListPage";
+import { NotificationsPage } from "../features/notifications/NotificationsPage";
 import { ShoppingListPage } from "../features/shopping-list/ShoppingListPage";
 import { AppProvider } from "../lib/context";
+import { I18nProvider, useI18n } from "../lib/i18n";
 
 function LocationProbe() {
   const loc = useLocation();
   return <div data-testid="router-search">{loc.search}</div>;
+}
+
+function I18nProbe() {
+  const { t, toggleLocale } = useI18n();
+  return (
+    <button type="button" onClick={toggleLocale}>
+      {t("nav.dashboard")}
+    </button>
+  );
 }
 
 function mockAuthenticatedFetch(
@@ -292,5 +305,148 @@ describe("Phase A-C Feature Components — Behavior", () => {
       expect(qs).toContain("expiryStatus=expiring_soon");
       expect(qs).toContain("lowStockOnly=true");
     });
+  });
+
+  it("0006 & Enhancements: Dashboard value/trends/restock, Worker status panel, BarcodeScannerModal fallback, and i18n toggle", async () => {
+    const fetchSpy = mockAuthenticatedFetch((url, init) => {
+      if (url.includes("/inventory/restock-to-shopping-list") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ success: true, data: { addedCount: 2, skippedCount: 1 } }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/dashboard")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              totalInventory: 5,
+              expiringSoon: 1,
+              expiredItems: 1,
+              lowStock: 1,
+              shoppingListPending: 0,
+              unreadNotifications: 2,
+              totalStockValue: 450.5,
+              expiredStockValue: 75.25,
+              monthlyTrends: [
+                { month: "2026-07", addedValue: 100, wasteValue: 0 },
+                { month: "2026-08", addedValue: 150, wasteValue: 20 },
+                { month: "2026-09", addedValue: 0, wasteValue: 0 },
+                { month: "2026-10", addedValue: 200, wasteValue: 10 },
+                { month: "2026-11", addedValue: 50, wasteValue: 0 },
+                { month: "2026-12", addedValue: 300, wasteValue: 75.25 },
+              ],
+              recentActivity: [],
+              timezone: "Asia/Bangkok",
+              todayLocal: "2026-12-29",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/notifications/worker-status")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              pending: 3,
+              processing: 1,
+              failed: 0,
+              recentFailures: [],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/notification-preferences")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              id: "pref-1",
+              householdId: "hh-1",
+              userId: "user-1",
+              expiringSoonEnabled: true,
+              expiredEnabled: true,
+              lowStockEnabled: true,
+              updatedAt: new Date().toISOString(),
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/notifications?")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [],
+            meta: { page: 1, pageSize: 20, total: 0, totalPages: 1 },
+          }),
+          { status: 200 }
+        );
+      }
+      return null;
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <MemoryRouter>
+        <I18nProvider>
+          <AppProvider>
+            <DashboardPage />
+          </AppProvider>
+        </I18nProvider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText("450.50")).toBeInTheDocument();
+    expect(screen.getByText("75.25")).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", {
+        name: "Monthly added stock value and expired waste trend bar chart",
+      })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Restock low/expired" }));
+    expect(
+      await screen.findByText(/Added 2 item\(s\) to shopping list \(1 already pending\)\./)
+    ).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/households/hh-1/inventory/restock-to-shopping-list"),
+      expect.objectContaining({ method: "POST" })
+    );
+    unmount();
+
+    const { unmount: unmountNotif } = render(
+      <MemoryRouter>
+        <AppProvider>
+          <NotificationsPage />
+        </AppProvider>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText("Notification worker status")).toBeInTheDocument();
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    unmountNotif();
+
+    const onDetected = vi.fn();
+    const onClose = vi.fn();
+    const { unmount: unmountScanner } = render(
+      <BarcodeScannerModal open onClose={onClose} onDetected={onDetected} />
+    );
+    const barcodeInput = screen.getByLabelText("Or enter barcode manually");
+    await user.type(barcodeInput, "8850123456789");
+    await user.click(screen.getByRole("button", { name: /use barcode/i }));
+    expect(onDetected).toHaveBeenCalledWith("8850123456789");
+    expect(onClose).toHaveBeenCalled();
+    unmountScanner();
+
+    render(
+      <I18nProvider>
+        <I18nProbe />
+      </I18nProvider>
+    );
+    const langBtn = screen.getByRole("button", { name: "Dashboard" });
+    await user.click(langBtn);
+    expect(screen.getByRole("button", { name: "แดชบอร์ด" })).toBeInTheDocument();
   });
 });
