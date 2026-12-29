@@ -1,10 +1,11 @@
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, lte, or } from "drizzle-orm";
 import { db } from "../db/client";
 import { idempotencyKeys } from "../db/schema/index";
 import { AppError } from "./errors";
 import { sha256Hex } from "../security/crypto";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const IN_PROGRESS_LEASE_MS = 60 * 1000; // 60 seconds stale-claim recovery (HS-08)
 const MAX_KEY_LENGTH = 128;
 
 export interface IdempotencyOptions<T> {
@@ -48,10 +49,11 @@ export async function withIdempotency<T>(
   const path = new URL(opts.request.url).pathname;
   const method = opts.request.method.toUpperCase();
   const now = new Date();
+  const leaseCutoff = new Date(now.getTime() - IN_PROGRESS_LEASE_MS);
   const expiresAt = new Date(now.getTime() + IDEMPOTENCY_TTL_MS);
 
-  // Lazily clear any expired row for this key so reuse never collides on 23505
-  // between expiresAt and the periodic prune sweep (CR-01).
+  // Lazily clear expired rows or stale in-progress claims (statusCode = 0 past lease)
+  // so crashes/restarts never lock a key for 24h (CR-01, HS-08).
   await db
     .delete(idempotencyKeys)
     .where(
@@ -59,7 +61,13 @@ export async function withIdempotency<T>(
         eq(idempotencyKeys.householdId, opts.householdId),
         eq(idempotencyKeys.userId, opts.userId),
         eq(idempotencyKeys.idempotencyKey, rawKey),
-        lte(idempotencyKeys.expiresAt, now)
+        or(
+          lte(idempotencyKeys.expiresAt, now),
+          and(
+            eq(idempotencyKeys.statusCode, 0),
+            lte(idempotencyKeys.createdAt, leaseCutoff)
+          )
+        )
       )
     );
 
@@ -103,7 +111,11 @@ export async function withIdempotency<T>(
     if (!existing) {
       throw AppError.conflict("Idempotency-Key conflict; please retry");
     }
-    if (existing.requestHash !== requestHash || existing.path !== path) {
+    if (
+      existing.requestHash !== requestHash ||
+      existing.path !== path ||
+      existing.method !== method
+    ) {
       throw AppError.conflict(
         "Idempotency-Key was already used with a different request payload"
       );

@@ -9,6 +9,7 @@ import {
   ProfilePage,
   RegisterPage,
   ResetPasswordPage,
+  VerifyEmailPage,
 } from "./features/auth/AuthPages";
 import { CalendarPage } from "./features/calendar/CalendarPage";
 import { CategoriesPage } from "./features/categories/CategoriesPage";
@@ -72,6 +73,7 @@ function AppRoutes() {
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route
         path="/households"
         element={

@@ -4,6 +4,7 @@ import {
   loginSchema,
   registerSchema,
   resetPasswordSchema,
+  verifyEmailSchema,
 } from "@homestock/shared";
 import { config } from "../../config/env";
 import { AppError } from "../../lib/errors";
@@ -67,7 +68,7 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
       config.rateLimitWindowSeconds
     );
     const emailLimit = await distributedRateLimiter.check(
-      `auth:login:email:${parsed.data.email}`,
+      `auth:login:ip:${clientIp}:email:${parsed.data.email}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
@@ -111,7 +112,7 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
       config.rateLimitWindowSeconds
     );
     const emailLimit = await distributedRateLimiter.check(
-      `auth:forgot:email:${parsed.data.email}`,
+      `auth:forgot:ip:${clientIp}:email:${parsed.data.email}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
@@ -152,4 +153,47 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
     await authService.resetPassword(parsed.data.token, parsed.data.newPassword, meta);
     set.headers["Set-Cookie"] = buildClearSessionCookie();
     return ok({ reset: true });
+  })
+  .post("/verify-email/request", async ({ request, server }) => {
+    const auth = await requireAuth(request);
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
+    const [userLimit, ipLimit] = await Promise.all([
+      distributedRateLimiter.check(
+        `auth:verify-email:user:${auth.user.id}`,
+        config.authRateLimitMax,
+        config.rateLimitWindowSeconds
+      ),
+      distributedRateLimiter.check(
+        `auth:verify-email:ip:${clientIp}`,
+        config.authRateLimitMax,
+        config.rateLimitWindowSeconds
+      ),
+    ]);
+    if (!userLimit.allowed || !ipLimit.allowed) {
+      throw AppError.rateLimited();
+    }
+    await authService.requestEmailVerification(auth.user.id, meta);
+    return ok({
+      requested: true,
+      message: "If your email is not yet verified, a verification link has been sent.",
+    });
+  })
+  .post("/verify-email", async ({ body, request, server }) => {
+    const meta = getRequestMeta(request, server);
+    const clientIp = getClientIp(request, server);
+    const limit = await distributedRateLimiter.check(
+      `auth:verify-email-confirm:${clientIp}`,
+      config.authRateLimitMax,
+      config.rateLimitWindowSeconds
+    );
+    if (!limit.allowed) {
+      throw AppError.rateLimited();
+    }
+    const parsed = verifyEmailSchema.safeParse(body);
+    if (!parsed.success) {
+      throw AppError.validation("Invalid email verification token");
+    }
+    const user = await authService.verifyEmail(parsed.data.token, meta);
+    return ok({ verified: true, user });
   });

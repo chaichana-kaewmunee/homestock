@@ -15,6 +15,7 @@ import {
   Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
+import { formatDate } from "../../lib/date";
 import { useApp } from "../../lib/context";
 
 function getHouseholdMonthStart(timezone?: string): Date {
@@ -229,7 +230,9 @@ export function CalendarPage() {
 
         <Card className="p-5">
           <h2 className="text-base font-semibold mb-3">
-            {selectedDate ? `Items expiring on ${selectedDate}` : "Select a date"}
+            {selectedDate
+              ? `Items expiring on ${formatDate(selectedDate)}`
+              : "Select a date"}
           </h2>
           {!selectedDate ? (
             <p className="text-sm text-stone-500">
@@ -237,7 +240,7 @@ export function CalendarPage() {
             </p>
           ) : selectedItems.length === 0 ? (
             <p className="text-sm text-stone-500">
-              No items expire on {selectedDate}.
+              No items expire on {formatDate(selectedDate)}.
             </p>
           ) : (
             <div className="space-y-3">

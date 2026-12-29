@@ -112,7 +112,21 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     expect(hb.status).toBe(201);
     householdBId = (hb.body.data as { id: string }).id;
 
-    // Invite User B as member of Household A
+    // Invite User B as member of Household A (verify B's email first — HS-01)
+    const meBInit = await jsonGet("/api/auth/me", cookieB);
+    const userBId = (meBInit.body.data as { user: { id: string } }).user.id;
+    const verifyIssued = await authService.requestEmailVerification(userBId, {
+      ipAddress: "127.0.0.1",
+      userAgent: "bun-test",
+    });
+    expect(verifyIssued.verifyToken).toBeTruthy();
+    const verifyRes = await jsonPost(
+      "/api/v1/auth/verify-email",
+      { token: verifyIssued.verifyToken },
+      cookieB
+    );
+    expect(verifyRes.status).toBe(200);
+
     const inv = await jsonPost(
       `/api/households/${householdAId}/invitations`,
       { invitedEmail: userB.email, role: "member" },
@@ -621,5 +635,98 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     ]);
     expect(restock1.status).toBe(200);
     expect(restock2.status).toBe(200);
+  });
+
+  it("HS-06: malformed percent-encoded barcode returns 400 validation error instead of 500", async () => {
+    const res = await jsonGet(
+      `/api/v1/households/${householdAId}/inventory/barcode-lookup/%E0%A4%A`,
+      cookieA
+    );
+    expect(res.status).toBe(400);
+    expect((res.body.error as { code: string }).code).toBe("VALIDATION_ERROR");
+  });
+
+  it("HS-08: reusing an Idempotency-Key across different HTTP methods is rejected with 409", async () => {
+    const { withIdempotency } = await import("../../src/lib/idempotency");
+    const meA = await jsonGet("/api/auth/me", cookieA);
+    const userId = (meA.body.data as { user: { id: string } }).user.id;
+    const key = `cross-method-${suffix}`;
+    const payload = { quantity: 1 };
+
+    const first = await withIdempotency({
+      request: new Request(
+        `http://localhost:3001/api/v1/households/${householdAId}/inventory/test-cross`,
+        { method: "POST", headers: { "Idempotency-Key": key } }
+      ),
+      householdId: householdAId,
+      userId,
+      payload,
+      statusCode: 200,
+      execute: async () => ({ ok: true }),
+    });
+    expect(first.statusCode).toBe(200);
+
+    await expect(
+      withIdempotency({
+        request: new Request(
+          `http://localhost:3001/api/v1/households/${householdAId}/inventory/test-cross`,
+          { method: "PATCH", headers: { "Idempotency-Key": key } }
+        ),
+        householdId: householdAId,
+        userId,
+        payload,
+        statusCode: 200,
+        execute: async () => ({ ok: true }),
+      })
+    ).rejects.toThrow("different request payload");
+  });
+
+  it("HS-01: unverified user receives 403 when calling POST /api/v1/invitations/accept until email is verified", async () => {
+    const unverifiedEmail = `unverified-${suffix}@test.local`;
+    createdEmails.push(unverifiedEmail);
+    const reg = await jsonPost("/api/v1/auth/register", {
+      name: "Unverified User",
+      email: unverifiedEmail,
+      password: "Password123!",
+    });
+    expect(reg.status).toBe(201);
+    const unverifiedCookie = reg.setCookie!;
+    const unverifiedId = (reg.body.data as { user: { id: string } }).user.id;
+
+    const inv = await jsonPost(
+      `/api/v1/households/${householdAId}/invitations`,
+      { invitedEmail: unverifiedEmail, role: "member" },
+      cookieA
+    );
+    expect(inv.status).toBe(201);
+    const inviteToken = (inv.body.data as { inviteToken: string }).inviteToken;
+
+    // Must reject while email_verified_at is null
+    const blocked = await jsonPost(
+      "/api/v1/invitations/accept",
+      { token: inviteToken },
+      unverifiedCookie
+    );
+    expect(blocked.status).toBe(403);
+
+    // After verifying email with single-use token, accept succeeds
+    const issued = await authService.requestEmailVerification(unverifiedId, {
+      ipAddress: "127.0.0.1",
+      userAgent: "bun-test",
+    });
+    expect(issued.verifyToken).toBeTruthy();
+    const verifyRes = await jsonPost(
+      "/api/v1/auth/verify-email",
+      { token: issued.verifyToken },
+      unverifiedCookie
+    );
+    expect(verifyRes.status).toBe(200);
+
+    const accepted = await jsonPost(
+      "/api/v1/invitations/accept",
+      { token: inviteToken },
+      unverifiedCookie
+    );
+    expect(accepted.status).toBe(200);
   });
 });

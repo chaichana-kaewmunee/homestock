@@ -60,6 +60,7 @@ export const users = pgTable(
     email: varchar("email", { length: 255 }).notNull(),
     passwordHash: text("password_hash").notNull(),
     isActive: boolean("is_active").notNull().default(true),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -548,5 +549,24 @@ export const passwordResetTokens = pgTable(
   (table) => [
     index("password_reset_tokens_user_idx").on(table.userId),
     index("password_reset_tokens_expires_at_idx").on(table.expiresAt),
+  ]
+);
+
+// 17. email_verification_tokens (single-use hashed verification tokens — HS-01)
+export const emailVerificationTokens = pgTable(
+  "email_verification_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("email_verification_tokens_user_idx").on(table.userId),
+    index("email_verification_tokens_expires_at_idx").on(table.expiresAt),
   ]
 );

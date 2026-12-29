@@ -211,6 +211,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               if (cancelled) return;
               setUser(null);
               setHouseholds([]);
+              setActiveHouseholdId(null);
+              clearOfflineAuthState();
             });
           return;
         }

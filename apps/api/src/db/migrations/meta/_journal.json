@@ -50,6 +50,13 @@
       "when": 1798522397569,
       "tag": "0006_windy_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798566200000,
+      "tag": "0007_email_verification",
+      "breakpoints": true
     }
   ]
 }

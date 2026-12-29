@@ -561,3 +561,87 @@ export function ProfilePage() {
     </div>
   );
 }
+
+export function VerifyEmailPage() {
+  const [searchParams] = useSearchParams();
+  const { setUser } = useApp();
+  const [token, setToken] = useState(searchParams.get("token") ?? "");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [verified, setVerified] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (loading) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ verified: boolean; user: UserDTO }>(
+        "/api/auth/verify-email",
+        {
+          method: "POST",
+          body: JSON.stringify({ token: token.trim() }),
+        }
+      );
+      setUser(res.data.user);
+      setVerified(true);
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to verify email address"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-8">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+            <Home className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-stone-900">
+            Verify your email
+          </h1>
+          <p className="mt-1 text-sm text-stone-600">
+            Confirm your email address to accept household invitations.
+          </p>
+        </div>
+
+        <Card className="p-6">
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {error && <Alert message={error} onDismiss={() => setError(null)} />}
+            {verified && (
+              <Alert
+                variant="success"
+                message="Your email address has been verified. You can now accept household invitations."
+              />
+            )}
+            <Input
+              label="Verification token"
+              name="token"
+              required
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <Button type="submit" className="w-full" disabled={loading || verified}>
+              {loading ? "Verifying..." : verified ? "Verified" : "Verify email"}
+            </Button>
+          </form>
+        </Card>
+
+        <p className="text-center text-sm text-stone-600">
+          <Link
+            to="/households"
+            className="font-medium text-brand-700 hover:underline"
+          >
+            Go to households
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}

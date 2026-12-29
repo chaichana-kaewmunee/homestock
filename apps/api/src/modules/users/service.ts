@@ -1,10 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { UserDTO } from "@homestock/shared";
+import { config } from "../../config/env";
 import { db } from "../../db/client";
-import { users } from "../../db/schema/index";
+import { sessions, users } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
+import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
+import { wsHub } from "../../websocket/hub";
 import { auditLogService } from "../audit-logs/service";
-import { authService } from "../auth/service";
 
 export const userService = {
   async updateProfile(
@@ -36,6 +38,9 @@ export const userService = {
       name: updated.name,
       email: updated.email,
       isActive: updated.isActive,
+      emailVerifiedAt: updated.emailVerifiedAt
+        ? updated.emailVerifiedAt.toISOString()
+        : null,
       createdAt: updated.createdAt.toISOString(),
     };
   },
@@ -69,25 +74,45 @@ export const userService = {
       algorithm: "argon2id",
     });
 
-    await db
-      .update(users)
-      .set({ passwordHash: newHash, updatedAt: new Date() })
-      .where(eq(users.id, userId));
+    const newSessionToken = generateOpaqueToken(32);
+    const tokenHash = sha256Hex(newSessionToken);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + config.sessionMaxAgeSeconds * 1000);
 
-    const newSessionToken = await authService.rotateSessionAfterPasswordChange(
-      userId,
-      meta
-    );
+    // HS-12: Atomically update password, revoke old sessions, issue new session, and audit log
+    await db.transaction(async (tx) => {
+      await tx
+        .update(users)
+        .set({ passwordHash: newHash, updatedAt: now })
+        .where(eq(users.id, userId));
 
-    await auditLogService.record({
-      actorUserId: userId,
-      action: "user.password_changed",
-      resourceType: "user",
-      resourceId: userId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await tx
+        .update(sessions)
+        .set({ revokedAt: now })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+
+      await tx.insert(sessions).values({
+        userId,
+        tokenHash,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        expiresAt,
+      });
+
+      await auditLogService.record(
+        {
+          actorUserId: userId,
+          action: "user.password_changed",
+          resourceType: "user",
+          resourceId: userId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
     });
 
+    wsHub.disconnectUser(userId);
     return newSessionToken;
   },
 };

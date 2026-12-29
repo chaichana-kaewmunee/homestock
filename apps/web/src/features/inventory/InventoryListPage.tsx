@@ -30,6 +30,7 @@ import {
   Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError, downloadCsv } from "../../lib/api";
+import { formatDate } from "../../lib/date";
 import { useApp } from "../../lib/context";
 import { useI18n } from "../../lib/i18n";
 
@@ -495,7 +496,7 @@ export function InventoryListPage() {
                     </Button>
                   ) : (
                     <span className="text-xs text-stone-500">
-                      {item.expiryDate ?? "No expiry date"}
+                      {formatDate(item.expiryDate, "No expiry date")}
                     </span>
                   )}
                 </div>
@@ -565,7 +566,7 @@ export function InventoryListPage() {
                       />
                     </td>
                     <td className="px-4 py-3 text-stone-600 tabular-nums">
-                      {item.expiryDate ?? "—"}
+                      {formatDate(item.expiryDate)}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">

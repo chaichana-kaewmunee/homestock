@@ -52,6 +52,7 @@ export interface UserDTO {
   name: string;
   email: string;
   isActive: boolean;
+  emailVerifiedAt?: string | null;
   createdAt: string;
 }
 

@@ -9,6 +9,7 @@ import {
 import { config } from "../config/env";
 import { db, sqlClient } from "../db/client";
 import {
+  emailVerificationTokens,
   householdMembers,
   households,
   idempotencyKeys,
@@ -453,7 +454,7 @@ export async function pruneExpiredRecords(now = new Date()): Promise<{
     )
     .returning({ id: notifications.id });
 
-  // Also prune expired idempotency keys (CW-01) and expired/used password reset tokens (CW-09)
+  // Also prune expired idempotency keys (CW-01), password reset tokens (CW-09), and email verification tokens (HS-01)
   await db.delete(idempotencyKeys).where(lt(idempotencyKeys.expiresAt, now));
   await db
     .delete(passwordResetTokens)
@@ -461,6 +462,14 @@ export async function pruneExpiredRecords(now = new Date()): Promise<{
       or(
         lt(passwordResetTokens.expiresAt, now),
         lt(passwordResetTokens.usedAt, expiredSessionCutoff)
+      )
+    );
+  await db
+    .delete(emailVerificationTokens)
+    .where(
+      or(
+        lt(emailVerificationTokens.expiresAt, now),
+        lt(emailVerificationTokens.usedAt, expiredSessionCutoff)
       )
     );
 

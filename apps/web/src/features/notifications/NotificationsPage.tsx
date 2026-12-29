@@ -14,6 +14,7 @@ import {
   Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
+import { formatDateTime } from "../../lib/date";
 import { useApp } from "../../lib/context";
 import { useI18n } from "../../lib/i18n";
 
@@ -223,7 +224,7 @@ export function NotificationsPage() {
                   </div>
                   <p className="text-sm text-stone-600 mt-0.5">{n.message}</p>
                   <p className="text-xs text-stone-400 mt-1">
-                    {new Date(n.createdAt).toLocaleString()}
+                    {formatDateTime(n.createdAt)}
                   </p>
                 </div>
                 {!n.isRead && (

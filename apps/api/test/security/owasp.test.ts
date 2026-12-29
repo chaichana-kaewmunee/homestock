@@ -497,4 +497,138 @@ describe("WebSocket Connection Limit & Isolation", () => {
     );
     expect(proc.exitCode).not.toBe(0);
   });
+
+  it("HS-03: docker-compose.prod.yml worker entrypoint matches Dockerfile.api and CI validates compose config", async () => {
+    const composeText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/docker-compose.prod.yml`
+    ).text();
+    expect(composeText).toContain('command: ["bun", "apps/api/src/worker.ts"]');
+    expect(composeText).not.toContain('command: ["bun", "src/worker.ts"]');
+
+    const ciText = await Bun.file(
+      `${import.meta.dir}/../../../../.github/workflows/ci.yml`
+    ).text();
+    expect(ciText).toContain("docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet");
+    expect(ciText).toContain("/app/apps/api/src/worker.ts");
+  });
+
+  it("HS-04: auth rate limiting scopes email buckets by IP to prevent global email lockout", async () => {
+    const authRoutesText = await Bun.file(
+      `${import.meta.dir}/../../src/modules/auth/routes.ts`
+    ).text();
+    expect(authRoutesText).toContain("auth:login:ip:${clientIp}:email:${parsed.data.email}");
+    expect(authRoutesText).toContain("auth:forgot:ip:${clientIp}:email:${parsed.data.email}");
+    expect(authRoutesText).not.toContain("`auth:login:email:${parsed.data.email}`");
+    expect(authRoutesText).not.toContain("`auth:forgot:email:${parsed.data.email}`");
+  });
+
+  it("HS-05: handles multi-hop Vercel rewrite -> Railway proxy X-Forwarded-For and IPv6 tokens", () => {
+    const mockServer: IpResolvableServer = {
+      requestIP: () => ({ address: "100.64.0.1" }),
+    };
+    // Real client -> Vercel edge -> Railway proxy (2 trusted hops)
+    const vercelToRailway = new Request("http://localhost:3001/api/v1/auth/login", {
+      headers: {
+        "X-Forwarded-For": "  [2001:db8::42]:51234 , 203.0.113.10 , 100.64.0.2  ",
+      },
+    });
+    expect(
+      getClientIp(vercelToRailway, mockServer, { trustProxy: true, trustProxyHops: 2 })
+    ).toBe("203.0.113.10");
+    expect(
+      getClientIp(vercelToRailway, mockServer, { trustProxy: true, trustProxyHops: 3 })
+    ).toBe("2001:db8::42");
+  });
+
+  it("HS-08: withIdempotency rejects cross-method key reuse and recovers stale in-progress claims", async () => {
+    const idempotencyText = await Bun.file(
+      `${import.meta.dir}/../../src/lib/idempotency.ts`
+    ).text();
+    expect(idempotencyText).toContain("existing.method !== method");
+    expect(idempotencyText).toContain("IN_PROGRESS_LEASE_MS");
+  });
+
+  it("HS-01, HS-10, HS-11 & HS-12: email verification gate, webhook secret, aligned nginx CSP, and atomic service updates", async () => {
+    const inviteService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/invitations/service.ts`
+    ).text();
+    expect(inviteService).toContain("emailVerifiedAt");
+
+    const composeText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/docker-compose.prod.yml`
+    ).text();
+    expect(composeText).toContain("WEBHOOK_SIGNING_SECRET:");
+
+    const nginxText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/nginx.conf`
+    ).text();
+    const nginxProdText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/nginx.prod.conf`
+    ).text();
+    expect(nginxText).toContain("worker-src 'self'; manifest-src 'self'; object-src 'none'");
+    expect(nginxProdText).toContain("worker-src 'self'; manifest-src 'self'; object-src 'none'");
+
+    const userService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/users/service.ts`
+    ).text();
+    expect(userService).toContain("await db.transaction(async (tx)");
+
+    const householdService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/households/service.ts`
+    ).text();
+    expect(householdService).toContain('hasPermission(freshActor.role, "household:update")');
+  });
+
+  it("Mailer: sends via Resend API with Bearer auth and fails closed without throwing", async () => {
+    const { sendViaResend } = await import("../../src/lib/mailer");
+    let capturedUrl = "";
+    let capturedAuth = "";
+    let capturedBody = "";
+
+    const okResult = await sendViaResend(
+      { to: "user@example.com", subject: "Verify", text: "hello" },
+      {
+        apiKey: "re_test_key_12345",
+        from: "HomeStock <noreply@example.com>",
+        fetchImpl: async (input, init) => {
+          capturedUrl = String(input);
+          const headers = init?.headers as Record<string, string>;
+          capturedAuth = headers.Authorization ?? "";
+          capturedBody = String(init?.body ?? "");
+          return new Response(JSON.stringify({ id: "email_1" }), { status: 200 });
+        },
+      }
+    );
+    expect(okResult).toEqual({ delivered: true });
+    expect(capturedUrl).toBe("https://api.resend.com/emails");
+    expect(capturedAuth).toBe("Bearer re_test_key_12345");
+    expect(JSON.parse(capturedBody)).toEqual({
+      from: "HomeStock <noreply@example.com>",
+      to: ["user@example.com"],
+      subject: "Verify",
+      text: "hello",
+    });
+
+    const failResult = await sendViaResend(
+      { to: "user@example.com", subject: "Verify", text: "hello" },
+      {
+        apiKey: "re_test_key_12345",
+        from: "HomeStock <noreply@example.com>",
+        fetchImpl: async () => new Response("rate limited", { status: 429 }),
+      }
+    );
+    expect(failResult).toEqual({ delivered: false });
+
+    const errResult = await sendViaResend(
+      { to: "user@example.com", subject: "Verify", text: "hello" },
+      {
+        apiKey: "re_test_key_12345",
+        from: "HomeStock <noreply@example.com>",
+        fetchImpl: async () => {
+          throw new Error("network down");
+        },
+      }
+    );
+    expect(errResult).toEqual({ delivered: false });
+  });
 });

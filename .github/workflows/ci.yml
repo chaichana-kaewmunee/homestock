@@ -119,6 +119,21 @@ jobs:
           docker build -f infrastructure/docker/Dockerfile.api -t homestock-api:ci .
           docker build -f infrastructure/docker/Dockerfile.web -t homestock-web:ci .
 
+      - name: Smoke check docker-compose.prod.yml config & worker entrypoint (HS-03)
+        env:
+          POSTGRES_ADMIN_USER: ci_admin
+          POSTGRES_ADMIN_PASSWORD: ci_dummy_admin_password
+          REDIS_PASSWORD: ci_dummy_redis_password
+          DATABASE_URL: postgresql://homestock_app:ci_dummy_app_password@postgres:5432/homestock
+          SESSION_SECRET: ci-dummy-session-secret-minimum-32-chars
+          WEB_ORIGIN: https://homestock.example.com
+          CORS_ORIGINS: https://homestock.example.com
+          TLS_CERT_DIR: /tmp/ci-certs
+        run: |
+          docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
+          docker run --rm --entrypoint test homestock-api:ci -f /app/apps/api/src/worker.ts
+          docker run --rm --entrypoint test homestock-api:ci -f /app/apps/api/src/index.ts
+
       - name: Scan API image with Trivy (HIGH, CRITICAL)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:

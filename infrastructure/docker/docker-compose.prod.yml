@@ -97,7 +97,9 @@ services:
       NOTIFICATION_WORKER_ENABLED: "false"
       REQUIRE_REDIS: "true"
       ERROR_REPORTING_WEBHOOK_URL: ${ERROR_REPORTING_WEBHOOK_URL:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
       MAIL_WEBHOOK_URL: ${MAIL_WEBHOOK_URL:-}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
       MAIL_FROM: ${MAIL_FROM:-noreply@homestock.local}
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -111,7 +113,7 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile.api
-    command: ["bun", "src/worker.ts"]
+    command: ["bun", "apps/api/src/worker.ts"]
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -136,6 +138,7 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:?required https origin}
       NOTIFICATION_WORKER_ENABLED: "true"
       ERROR_REPORTING_WEBHOOK_URL: ${ERROR_REPORTING_WEBHOOK_URL:-}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
     networks:
       - internal
 

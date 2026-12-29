@@ -15,6 +15,7 @@ import {
 } from "../../components/ui/index";
 import { Download, Printer } from "lucide-react";
 import { apiRequest, ApiClientError, downloadCsv } from "../../lib/api";
+import { formatDateTime } from "../../lib/date";
 import { useApp } from "../../lib/context";
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
@@ -141,7 +142,7 @@ export function MovementsPage() {
                 </div>
                 <div className="flex items-center justify-between text-xs text-stone-500">
                   <span>{m.actorName ?? "System"}</span>
-                  <span>{new Date(m.createdAt).toLocaleString()}</span>
+                  <span>{formatDateTime(m.createdAt)}</span>
                 </div>
               </div>
             ))}
@@ -193,7 +194,7 @@ export function MovementsPage() {
                       {m.actorName ?? "System"}
                     </td>
                     <td className="px-4 py-3 text-xs text-stone-500 tabular-nums">
-                      {new Date(m.createdAt).toLocaleString()}
+                      {formatDateTime(m.createdAt)}
                     </td>
                   </tr>
                 ))}

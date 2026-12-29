@@ -79,7 +79,12 @@ export const inventoryRoutes = new Elysia({
       auth.user.id,
       "inventory:view"
     );
-    const code = decodeURIComponent(params.code).trim();
+    let code: string;
+    try {
+      code = decodeURIComponent(params.code).trim();
+    } catch {
+      throw AppError.validation("Invalid barcode format");
+    }
     if (!/^[0-9A-Za-z-]{4,64}$/.test(code)) {
       throw AppError.validation("Invalid barcode format");
     }

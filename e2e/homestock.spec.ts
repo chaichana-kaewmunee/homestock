@@ -382,4 +382,75 @@ test.describe("HomeStock E2E — Full Real-Stack Verification", () => {
       await Promise.allSettled([ownerCtx.close(), memberCtx.close()]);
     }
   });
+
+  test("HS-02 & HS-09: no securitypolicyviolation or unexpected console.error across /login, Dashboard, Categories, and BarcodeScannerModal", async ({
+    page,
+  }) => {
+    const cspViolations: string[] = [];
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    await page.addInitScript(() => {
+      (window as unknown as { __cspViolations: string[] }).__cspViolations = [];
+      document.addEventListener("securitypolicyviolation", (ev) => {
+        (window as unknown as { __cspViolations: string[] }).__cspViolations.push(
+          `${ev.violatedDirective}: ${ev.blockedURI}`
+        );
+      });
+    });
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        const text = msg.text();
+        // Ignore expected unauthenticated 401 probe on initial /login load
+        if (text.includes("401 (Unauthorized)")) return;
+        consoleErrors.push(text);
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    // 1. /login
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: /Sign in/i })).toBeVisible();
+
+    // 2. Register & create household -> Dashboard (/)
+    const id = uid();
+    await page.goto("/register");
+    await page.getByLabel("Full name").fill("CSP Tester");
+    await page.getByLabel("Email").fill(`csp-${id}@homestock.local`);
+    await page.getByLabel("Password").fill("StrongPass1!");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/households/);
+    await page.getByLabel("Household name").fill(`CSP Home ${id}`);
+    await page.getByRole("button", { name: "Create household" }).click();
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+
+    // 3. Categories (/categories)
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Categories" })
+      .click();
+    await expect(page.getByRole("heading", { name: "Categories" })).toBeVisible();
+
+    // 4. BarcodeScannerModal on /inventory/new
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Inventory" })
+      .click();
+    await page.getByRole("link", { name: "Add item" }).click();
+    await page.getByRole("button", { name: /Scan barcode/i }).click();
+    await expect(page.getByRole("dialog")).toContainText(/Scan barcode/i);
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    const collected = await page.evaluate(
+      () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? []
+    );
+    cspViolations.push(...collected);
+
+    expect(cspViolations, "Unexpected CSP violations").toEqual([]);
+    expect(pageErrors, "Unexpected page errors").toEqual([]);
+    expect(consoleErrors, "Unexpected console.error messages").toEqual([]);
+  });
 });

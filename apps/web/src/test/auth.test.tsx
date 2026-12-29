@@ -267,4 +267,121 @@ describe("Authentication Pages — Behavior", () => {
       })
     );
   });
+
+  it("HS-07: clears offline SW API cache and active household key on WS 4001 revocation", async () => {
+    localStorage.setItem("homestock_active_household_id", "hh-revoked");
+    const deleteCacheMock = vi.fn().mockResolvedValue(true);
+    const originalCaches = (globalThis as { caches?: CacheStorage }).caches;
+    Object.defineProperty(globalThis, "caches", {
+      configurable: true,
+      value: { delete: deleteCacheMock },
+    });
+
+    const sockets: Array<{
+      onclose: ((ev: { code: number }) => void) | null;
+      onopen: (() => void) | null;
+      onmessage: ((ev: { data: string }) => void) | null;
+      onerror: (() => void) | null;
+      send: ReturnType<typeof vi.fn>;
+      close: ReturnType<typeof vi.fn>;
+    }> = [];
+    const OriginalWS = globalThis.WebSocket;
+    class MockWebSocket {
+      onclose: ((ev: { code: number }) => void) | null = null;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      send = vi.fn();
+      close = vi.fn();
+      constructor() {
+        sockets.push(this);
+      }
+    }
+    Object.defineProperty(globalThis, "WebSocket", {
+      configurable: true,
+      value: MockWebSocket,
+    });
+
+    let meCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/auth/me")) {
+        meCalls += 1;
+        if (meCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                user: {
+                  id: "u1",
+                  name: "Test User",
+                  email: "test@example.com",
+                  isActive: true,
+                  createdAt: new Date().toISOString(),
+                },
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            success: false,
+            error: { code: "AUTHENTICATION_REQUIRED", message: "Revoked", details: [] },
+          }),
+          { status: 401 }
+        );
+      }
+      if (url.endsWith("/api/v1/households")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: [
+              {
+                id: "hh-revoked",
+                name: "Home",
+                timezone: "Asia/Bangkok",
+                expiringSoonDays: 7,
+                role: "member",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    try {
+      render(
+        <MemoryRouter>
+          <AppProvider>
+            <div>App Ready</div>
+          </AppProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(sockets.length).toBeGreaterThanOrEqual(1);
+      });
+
+      sockets[0]?.onclose?.({ code: 4001 });
+
+      await waitFor(() => {
+        expect(deleteCacheMock).toHaveBeenCalledWith("homestock-offline-api-v1");
+      });
+      expect(localStorage.getItem("homestock_active_household_id")).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, "WebSocket", {
+        configurable: true,
+        value: OriginalWS,
+      });
+      Object.defineProperty(globalThis, "caches", {
+        configurable: true,
+        value: originalCaches,
+      });
+    }
+  });
 });

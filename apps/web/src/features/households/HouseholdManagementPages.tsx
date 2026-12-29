@@ -20,6 +20,7 @@ import {
   Skeleton,
 } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
+import { formatDate, formatDateTime } from "../../lib/date";
 import { useApp } from "../../lib/context";
 import { useI18n } from "../../lib/i18n";
 
@@ -378,7 +379,7 @@ export function MembersPage() {
                           ? "Accepted"
                           : inv.revokedAt
                             ? "Revoked"
-                            : `Expires ${new Date(inv.expiresAt).toLocaleDateString()}`}
+                            : `Expires ${formatDate(inv.expiresAt)}`}
                       </span>
                     </div>
                     {!inv.acceptedAt && !inv.revokedAt && (
@@ -439,7 +440,7 @@ export function MembersPage() {
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-stone-400">
-                      {new Date(log.createdAt).toLocaleString()}
+                      {formatDateTime(log.createdAt)}
                     </span>
                     <Button
                       variant="ghost"

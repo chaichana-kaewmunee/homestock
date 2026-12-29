@@ -51,7 +51,7 @@ describe("Vercel HTTP Security Headers Configuration", () => {
     expect(csp).toContain("script-src 'self'");
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-eval'/);
-    expect(csp).toContain("connect-src 'self'");
+    expect(csp).toContain("connect-src 'self' wss://homestockapi-production.up.railway.app");
     expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("manifest-src 'self'");
     expect(csp).toContain("object-src 'none'");

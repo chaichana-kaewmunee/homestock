@@ -139,13 +139,39 @@ export const householdService = {
     },
     meta: RequestMeta
   ): Promise<HouseholdDTO> {
-    const membership = await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "household:update"
-    );
+    const result = await db.transaction(async (tx) => {
+      // HS-12: Serialize household updates with membership mutations and re-verify role
+      const [lockedHousehold] = await tx
+        .select({ id: households.id })
+        .from(households)
+        .where(eq(households.id, householdId))
+        .for("update")
+        .limit(1);
 
-    const updated = await db.transaction(async (tx) => {
+      if (!lockedHousehold) {
+        throw AppError.notFound("Household not found");
+      }
+
+      const [freshActor] = await tx
+        .select({ role: householdMembers.role })
+        .from(householdMembers)
+        .innerJoin(users, eq(householdMembers.userId, users.id))
+        .where(
+          and(
+            eq(householdMembers.householdId, householdId),
+            eq(householdMembers.userId, userId),
+            eq(users.isActive, true)
+          )
+        )
+        .limit(1);
+
+      if (!freshActor) {
+        throw AppError.notFound("Household not found");
+      }
+      if (!hasPermission(freshActor.role, "household:update")) {
+        throw AppError.forbidden();
+      }
+
       const [row] = await tx
         .update(households)
         .set({
@@ -197,18 +223,18 @@ export const householdService = {
         tx
       );
 
-      return row;
+      return { row, role: freshActor.role };
     });
 
     return {
-      id: updated.id,
-      name: updated.name,
-      timezone: updated.timezone,
-      expiringSoonDays: updated.expiringSoonDays,
-      role: membership.role,
-      version: updated.version,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
+      id: result.row.id,
+      name: result.row.name,
+      timezone: result.row.timezone,
+      expiringSoonDays: result.row.expiringSoonDays,
+      role: result.role,
+      version: result.row.version,
+      createdAt: result.row.createdAt.toISOString(),
+      updatedAt: result.row.updatedAt.toISOString(),
     };
   },
 

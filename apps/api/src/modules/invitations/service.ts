@@ -267,6 +267,18 @@ export const invitationService = {
         );
       }
 
+      // HS-01: Require verified email ownership before accepting household invitations
+      const [userRow] = await tx
+        .select({ emailVerifiedAt: users.emailVerifiedAt })
+        .from(users)
+        .where(eq(users.id, user.id))
+        .limit(1);
+      if (!userRow?.emailVerifiedAt) {
+        throw AppError.forbidden(
+          "Please verify your email address before accepting an invitation"
+        );
+      }
+
       const [alreadyMember] = await tx
         .select({ id: householdMembers.id })
         .from(householdMembers)

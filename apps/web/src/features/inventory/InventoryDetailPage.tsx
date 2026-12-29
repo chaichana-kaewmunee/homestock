@@ -23,6 +23,7 @@ import {
   ApiClientError,
   createIdempotencyKey,
 } from "../../lib/api";
+import { formatDate, formatDateTime } from "../../lib/date";
 import { useApp } from "../../lib/context";
 
 const MOVEMENT_LABELS: Record<MovementType, string> = {
@@ -319,7 +320,7 @@ export function InventoryDetailPage() {
             />
           </div>
           <p className="mt-2 text-xs text-stone-500 tabular-nums">
-            Expiry date: {item.expiryDate ?? "Not set"}
+            Expiry date: {formatDate(item.expiryDate, "Not set")}
           </p>
         </Card>
         <Card className="p-5">
@@ -359,7 +360,7 @@ export function InventoryDetailPage() {
                   {m.quantityChange}
                 </span>
                 <p className="text-xs text-stone-500">
-                  {new Date(m.createdAt).toLocaleString()}
+                  {formatDateTime(m.createdAt)}
                 </p>
               </div>
             </div>

@@ -166,6 +166,7 @@ export async function resolveSessionFromRequest(
       name: users.name,
       email: users.email,
       isActive: users.isActive,
+      emailVerifiedAt: users.emailVerifiedAt,
       createdAt: users.createdAt,
     })
     .from(sessions)
@@ -188,6 +189,9 @@ export async function resolveSessionFromRequest(
       name: row.name,
       email: row.email,
       isActive: row.isActive,
+      emailVerifiedAt: row.emailVerifiedAt
+        ? row.emailVerifiedAt.toISOString()
+        : null,
       createdAt: row.createdAt.toISOString(),
     },
   };
