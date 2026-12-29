@@ -64,7 +64,7 @@ if (config.redisUrl) {
 
 const stopWorker = startNotificationWorker();
 
-app.listen(config.apiPort, () => {
+app.listen({ port: config.apiPort, hostname: "0.0.0.0" }, () => {
   logger.info("HomeStock API server listening", {
     port: config.apiPort,
     nodeEnv: config.nodeEnv,

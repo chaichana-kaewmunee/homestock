@@ -7,7 +7,12 @@ const envSchema = z.object({
     .min(1)
     .default("postgresql://homestock:homestock_dev_password@localhost:5432/homestock"),
   TEST_DATABASE_URL: z.string().optional(),
-  API_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+  API_PORT: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(65535)
+    .default(Number(process.env.PORT) || 3001),
   WEB_ORIGIN: z.string().url().default("http://localhost:5173"),
   CORS_ORIGINS: z.string().default("http://localhost:5173"),
   SESSION_SECRET: z
