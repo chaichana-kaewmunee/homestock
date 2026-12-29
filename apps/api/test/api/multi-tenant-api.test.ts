@@ -587,6 +587,7 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
     );
     expect(exportRes.status).toBe(200);
     expect(exportRes.headers.get("content-type")).toContain("text/csv");
+    expect(exportRes.headers.get("cache-control")).toBe("no-store");
     const csvText = await exportRes.text();
     expect(csvText).toContain(`'=FormulaMilk-${suffix}`);
 
@@ -604,5 +605,21 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
       cookieB
     );
     expect(workerMember.status).toBe(404);
+
+    // SEC-AUD-03: concurrent restock calls serialize cleanly via advisory lock
+    const [restock1, restock2] = await Promise.all([
+      jsonPost(
+        `/api/v1/households/${householdAId}/inventory/restock-to-shopping-list`,
+        {},
+        cookieA
+      ),
+      jsonPost(
+        `/api/v1/households/${householdAId}/inventory/restock-to-shopping-list`,
+        {},
+        cookieA
+      ),
+    ]);
+    expect(restock1.status).toBe(200);
+    expect(restock2.status).toBe(200);
   });
 });

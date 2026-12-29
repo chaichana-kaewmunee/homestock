@@ -21,7 +21,9 @@ import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
 import { authorizationService } from "../../security/authorization";
+import { distributedRateLimiter } from "../../security/rate-limiter";
 import { wsHub } from "../../websocket/hub";
+import { auditLogService } from "../audit-logs/service";
 import { lookupBarcodeExternal } from "./barcode-lookup";
 import { inventoryService } from "./service";
 
@@ -108,10 +110,19 @@ export const inventoryRoutes = new Elysia({
       });
     }
 
+    const externalLimit = await distributedRateLimiter.check(
+      `barcode:lookup:${auth.user.id}`,
+      20,
+      60
+    );
+    if (!externalLimit.allowed) {
+      throw AppError.rateLimited();
+    }
+
     const external = await lookupBarcodeExternal(code);
     return ok(external);
   })
-  .post("/restock-to-shopping-list", async ({ params, request }) => {
+  .post("/restock-to-shopping-list", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     await authorizationService.requirePermission(
@@ -133,8 +144,13 @@ export const inventoryRoutes = new Elysia({
     if (!household) throw AppError.notFound("Household not found");
 
     const todayLocal = getLocalDateString(household.timezone);
+    const meta = getRequestMeta(request, server);
 
     const result = await db.transaction(async (tx) => {
+      // Serialize concurrent restock requests per household to prevent duplicate pending items (SEC-AUD-03)
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`restock:${householdId}`}))`
+      );
       const candidates = await tx
         .select({
           id: inventoryItems.id,
@@ -201,6 +217,22 @@ export const inventoryRoutes = new Elysia({
         });
         pendingSet.add(item.id);
         addedCount += 1;
+      }
+
+      if (addedCount > 0) {
+        await auditLogService.record(
+          {
+            householdId,
+            actorUserId: auth.user.id,
+            action: "shopping_list.smart_restock",
+            resourceType: "household",
+            resourceId: householdId,
+            metadata: { addedCount, skippedCount },
+            ipAddress: meta.ipAddress,
+            userAgent: meta.userAgent,
+          },
+          tx
+        );
       }
 
       return { addedCount, skippedCount };
@@ -277,6 +309,7 @@ export const inventoryRoutes = new Elysia({
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
         "Content-Disposition": 'attachment; filename="homestock-inventory.csv"',
+        "Cache-Control": "no-store",
       },
     });
   })

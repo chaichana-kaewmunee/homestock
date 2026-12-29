@@ -26,6 +26,12 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "CLEAR_API_CACHE") {
+    event.waitUntil(caches.delete(OFFLINE_API_CACHE));
+  }
+});
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
@@ -33,8 +39,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first with offline cache fallback for read-only shopping list & inventory lists
+  // Network-first with offline cache fallback for default unfiltered shopping list
+  // & inventory views only (limits cache growth; SEC-INFO-02).
+  // Cleared on logout / session invalidation (SEC-AUD-01).
   const isOfflineReadableApi =
+    url.search === "" &&
     url.pathname.startsWith("/api/v1/households/") &&
     (url.pathname.endsWith("/shopping-list") || url.pathname.endsWith("/inventory"));
 

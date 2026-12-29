@@ -105,12 +105,17 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
       throw AppError.validation("Invalid email address");
     }
 
-    const limit = await distributedRateLimiter.check(
+    const ipLimit = await distributedRateLimiter.check(
       `auth:forgot:${clientIp}`,
       config.authRateLimitMax,
       config.rateLimitWindowSeconds
     );
-    if (!limit.allowed) {
+    const emailLimit = await distributedRateLimiter.check(
+      `auth:forgot:email:${parsed.data.email}`,
+      config.authRateLimitMax,
+      config.rateLimitWindowSeconds
+    );
+    if (!ipLimit.allowed || !emailLimit.allowed) {
       throw AppError.rateLimited();
     }
 

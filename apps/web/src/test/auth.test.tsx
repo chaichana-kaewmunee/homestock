@@ -176,6 +176,8 @@ describe("Authentication Pages — Behavior", () => {
     );
     const calledUrls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(calledUrls.some((u) => u.endsWith("/api/v1/auth/logout"))).toBe(false);
+    // SEC-AUD-01: active household storage key cleared on sign-out
+    expect(localStorage.getItem("homestock_active_household_id")).toBeNull();
   });
 
   it("ForgotPasswordPage & ResetPasswordPage: requests reset and submits token from URL", async () => {

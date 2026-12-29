@@ -93,6 +93,7 @@ export const inventoryMovementRoutes = new Elysia({
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": 'attachment; filename="homestock-movements.csv"',
+      "Cache-Control": "no-store",
     },
   });
 });

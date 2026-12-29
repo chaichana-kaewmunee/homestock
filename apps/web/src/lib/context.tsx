@@ -34,6 +34,21 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 const ACTIVE_HOUSEHOLD_KEY = "homestock_active_household_id";
+const OFFLINE_API_CACHE = "homestock-offline-api-v1";
+
+function clearOfflineAuthState(): void {
+  try {
+    localStorage.removeItem(ACTIVE_HOUSEHOLD_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  if (typeof caches !== "undefined" && typeof caches.delete === "function") {
+    void caches.delete(OFFLINE_API_CACHE).catch(() => {});
+  }
+  if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({ type: "CLEAR_API_CACHE" });
+  }
+}
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserDTO | null>(null);
@@ -94,6 +109,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       setUser(null);
       setHouseholds([]);
+      setActiveHouseholdId(null);
+      clearOfflineAuthState();
     } finally {
       setAuthLoading(false);
     }
@@ -108,6 +125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setHouseholds([]);
     setActiveHouseholdId(null);
+    clearOfflineAuthState();
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
