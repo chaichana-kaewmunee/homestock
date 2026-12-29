@@ -37,8 +37,18 @@ export function toApiV1Path(path: string): string {
   return path;
 }
 
+export function resolveApiUrl(path: string): string {
+  const versioned = toApiV1Path(path);
+  const rawBase =
+    typeof import.meta !== "undefined" && import.meta.env?.VITE_API_URL
+      ? String(import.meta.env.VITE_API_URL).trim()
+      : "";
+  if (!rawBase) return versioned;
+  return `${rawBase.replace(/\/+$/, "")}${versioned}`;
+}
+
 export async function downloadCsv(path: string, filename: string): Promise<void> {
-  const response = await fetch(toApiV1Path(path), {
+  const response = await fetch(resolveApiUrl(path), {
     method: "GET",
     headers: { "X-Requested-With": "XMLHttpRequest" },
     credentials: "include",
@@ -75,7 +85,7 @@ export async function apiRequest<T, M = PaginationMeta | null>(
   }
   headers.set("X-Requested-With", "XMLHttpRequest");
 
-  const response = await fetch(toApiV1Path(path), {
+  const response = await fetch(resolveApiUrl(path), {
     ...fetchOptions,
     headers,
     credentials: "include",
