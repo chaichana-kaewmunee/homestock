@@ -120,35 +120,35 @@ export function DashboardPage() {
 
   const metrics = [
     {
-      label: "Total items",
+      label: t("dashboard.totalItems"),
       value: summary?.totalInventory ?? 0,
       icon: Package,
       accent: "text-brand-700 bg-brand-50",
       to: "/inventory",
     },
     {
-      label: "Expiring soon",
+      label: t("dashboard.expiringSoon"),
       value: summary?.expiringSoon ?? 0,
       icon: Clock,
-      accent: "text-[#b54708] bg-[#fffaeb]",
+      accent: "text-warning-fg bg-warning-bg",
       to: "/inventory?expiryStatus=expiring_soon",
     },
     {
-      label: "Expired",
+      label: t("dashboard.expired"),
       value: summary?.expiredItems ?? 0,
       icon: AlertTriangle,
-      accent: "text-[#b42318] bg-[#fef3f2]",
+      accent: "text-danger-fg bg-danger-bg",
       to: "/inventory?expiryStatus=expired",
     },
     {
-      label: "Low stock",
+      label: t("dashboard.lowStock"),
       value: summary?.lowStock ?? 0,
       icon: TrendingDown,
       accent: "text-orange-700 bg-orange-50",
       to: "/inventory?lowStockOnly=true",
     },
     {
-      label: "Shopping pending",
+      label: t("dashboard.shoppingPending"),
       value: summary?.shoppingListPending ?? 0,
       icon: ShoppingCart,
       accent: "text-sky-800 bg-sky-50",
@@ -162,7 +162,7 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Dashboard"
+        title={t("dashboard.title")}
         subtitle={
           summary
             ? `${activeHousehold.name} — ${summary.todayLocal} (${summary.timezone})`
@@ -173,15 +173,15 @@ export function DashboardPage() {
             <Link to="/inventory/new">
               <Button>
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Add item
+                {t("dashboard.addItem")}
               </Button>
             </Link>
             <Link to="/shopping-list">
-              <Button variant="secondary">Shopping list</Button>
+              <Button variant="secondary">{t("dashboard.shoppingList")}</Button>
             </Link>
             {canManageHousehold && (
               <Link to="/members">
-                <Button variant="secondary">Manage members</Button>
+                <Button variant="secondary">{t("dashboard.manageMembers")}</Button>
               </Link>
             )}
           </>
@@ -296,10 +296,10 @@ export function DashboardPage() {
 
       {/* Priority action strip */}
       {!loading && summary && urgentCount > 0 && (
-        <div className="rounded-xl border border-[#fedf89] bg-[#fffaeb] px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="rounded-xl border border-warning-border bg-warning-bg px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <AlertTriangle
-              className="mt-0.5 h-5 w-5 shrink-0 text-[#b54708]"
+              className="mt-0.5 h-5 w-5 shrink-0 text-warning-fg"
               aria-hidden="true"
             />
             <div>
@@ -372,13 +372,13 @@ export function DashboardPage() {
       <Card className="p-6">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-semibold text-stone-900">
-            Recent activity
+            {t("dashboard.recentActivity")}
           </h2>
           <Link
             to="/movements"
             className="text-sm font-medium text-brand-700 hover:underline"
           >
-            View full history
+            {t("dashboard.viewHistory")}
           </Link>
         </div>
 

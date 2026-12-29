@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import type { HouseholdRole } from "@homestock/shared";
 import { AppLayout } from "./components/layout/AppLayout";
+import { Button, EmptyState } from "./components/ui/index";
 import {
   ForgotPasswordPage,
   LoginPage,
@@ -47,7 +48,17 @@ function RoleRoute({
 }) {
   const { activeHousehold } = useApp();
   if (!activeHousehold || !allowed.includes(activeHousehold.role)) {
-    return <Navigate to="/" replace />;
+    return (
+      <EmptyState
+        title="Access denied"
+        description="You do not have permission to view this page in the active household. Contact an owner or admin if you need access."
+        action={
+          <Link to="/">
+            <Button variant="secondary">Back to dashboard</Button>
+          </Link>
+        }
+      />
+    );
   }
   return <>{children}</>;
 }
@@ -88,7 +99,14 @@ function AppRoutes() {
                 <Route path="/inventory/:itemId/edit" element={<InventoryFormPage />} />
                 <Route path="/calendar" element={<CalendarPage />} />
                 <Route path="/movements" element={<MovementsPage />} />
-                <Route path="/categories" element={<CategoriesPage />} />
+                <Route
+                  path="/categories"
+                  element={
+                    <RoleRoute allowed={["owner", "admin"]}>
+                      <CategoriesPage />
+                    </RoleRoute>
+                  }
+                />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/shopping-list" element={<ShoppingListPage />} />
                 <Route path="/members" element={<MembersPage />} />

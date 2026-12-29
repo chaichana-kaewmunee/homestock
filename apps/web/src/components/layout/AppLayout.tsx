@@ -269,7 +269,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <button
           type="button"
           onClick={handleLogout}
-          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-600 hover:bg-[#fef3f2] hover:text-[#b42318] cursor-pointer"
+          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-stone-600 hover:bg-danger-bg hover:text-danger-fg cursor-pointer"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
           <span>{t("nav.signOut")}</span>
