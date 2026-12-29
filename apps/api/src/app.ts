@@ -146,7 +146,9 @@ export function createApp() {
       }
 
       const reqPath = new URL(request.url).pathname;
-      const errMsg = error instanceof Error ? error.message : String(error);
+      const rawErrMsg = error instanceof Error ? error.message : String(error);
+      // Strip Drizzle query parameter values so password hashes, emails, or tokens never leak to logs
+      const errMsg = rawErrMsg.replace(/\nparams:[\s\S]*$/i, "\nparams: [REDACTED]");
       logger.error("Unhandled API error", {
         requestId,
         path: reqPath,

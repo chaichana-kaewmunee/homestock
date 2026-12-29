@@ -138,7 +138,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // WebSocket lifecycle with exponential backoff reconnection
   useEffect(() => {
-    if (!user || !activeHouseholdId) {
+    const wsEnabled =
+      typeof import.meta === "undefined" ||
+      import.meta.env?.VITE_WS_ENABLED !== "false";
+    if (!wsEnabled || !user || !activeHouseholdId) {
       setWsStatus("disconnected");
       return;
     }
@@ -148,8 +151,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const connect = () => {
       if (cancelled) return;
       setWsStatus("connecting");
+      const customWsUrl =
+        typeof import.meta !== "undefined" && import.meta.env?.VITE_WS_URL
+          ? String(import.meta.env.VITE_WS_URL).trim()
+          : "";
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      const ws = new WebSocket(
+        customWsUrl || `${protocol}//${window.location.host}/ws`
+      );
       wsRef.current = ws;
 
       ws.onopen = () => {
