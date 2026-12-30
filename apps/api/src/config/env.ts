@@ -138,6 +138,20 @@ function loadConfig(): AppConfig {
         "REDIS_URL is required when REQUIRE_REDIS=true in production"
       );
     }
+    // AUD-06: Require HTTPS webhooks and HMAC signing secret in production
+    for (const [label, value] of [
+      ["ERROR_REPORTING_WEBHOOK_URL", raw.ERROR_REPORTING_WEBHOOK_URL],
+      ["MAIL_WEBHOOK_URL", raw.MAIL_WEBHOOK_URL],
+    ] as const) {
+      if (value && new URL(value).protocol !== "https:") {
+        throw new Error(`${label} must use https:// in production`);
+      }
+    }
+    if (raw.MAIL_WEBHOOK_URL && !raw.WEBHOOK_SIGNING_SECRET) {
+      throw new Error(
+        "WEBHOOK_SIGNING_SECRET is required when MAIL_WEBHOOK_URL is set in production"
+      );
+    }
   }
 
   const databaseUrl =

@@ -127,6 +127,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch {
           // Ignore storage errors
         }
+      } else {
+        try {
+          localStorage.removeItem(ACTIVE_HOUSEHOLD_KEY);
+        } catch {
+          // Ignore storage errors
+        }
       }
       return first;
     });

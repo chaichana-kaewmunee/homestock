@@ -1,6 +1,7 @@
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { join } from "node:path";
 import { closeDatabase, db, sqlClient } from "./client";
+import { sanitizeErrorMessage } from "../lib/errors";
 
 // Dedicated advisory lock pair for migration serialization across replicas (SA-01)
 const MIGRATION_LOCK_CLASS = 849201;
@@ -27,7 +28,7 @@ async function runMigrations(): Promise<void> {
 
 runMigrations()
   .catch((err: unknown) => {
-    console.error("Migration failed:", err);
+    console.error("Migration failed:", sanitizeErrorMessage(err));
     process.exitCode = 1;
   })
   .finally(async () => {

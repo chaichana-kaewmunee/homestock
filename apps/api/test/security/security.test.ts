@@ -42,7 +42,7 @@ describe("RBAC Permission Matrix", () => {
     expect(() => assertCanManageTargetMember("member", "member")).toThrow();
     expect(() =>
       assertCanManageTargetMember("admin", "member", "admin")
-    ).not.toThrow();
+    ).toThrow();
     expect(() =>
       assertCanManageTargetMember("owner", "admin", "member")
     ).not.toThrow();

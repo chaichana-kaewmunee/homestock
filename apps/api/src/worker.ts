@@ -11,20 +11,46 @@ import { startNotificationWorker } from "./workers/notification-worker";
  * Runs notification scanning, job delivery, and retention pruning in a separate
  * container/process from the HTTP/WebSocket API server.
  */
-if (config.redisUrl) {
+let redisReconnectTimer: ReturnType<typeof setInterval> | null = null;
+let redisConnecting = false;
+
+async function connectWorkerRedis(redisUrl: string): Promise<boolean> {
+  if (redisConnecting) return false;
+  redisConnecting = true;
   try {
-    await wsHub.attachRedis(config.redisUrl);
+    await wsHub.attachRedis(redisUrl);
     logger.info("Worker Redis publisher attached");
+    return true;
   } catch (err: unknown) {
     const message = sanitizeErrorMessage(err);
+    await wsHub.detachRedis().catch(() => {});
+    logger.warn("Worker Redis connection attempt failed", { error: message });
+    return false;
+  } finally {
+    redisConnecting = false;
+  }
+}
+
+if (config.redisUrl) {
+  const redisUrl = config.redisUrl;
+  const connected = await connectWorkerRedis(redisUrl);
+  if (!connected) {
     if (config.requireRedis) {
-      logger.error("REQUIRE_REDIS=true and Redis is unreachable; aborting worker startup", {
-        error: message,
+      logger.error("REQUIRE_REDIS=true and Redis is unreachable; aborting worker startup");
+      await reportError({
+        source: "worker",
+        message: "Worker Redis startup failed",
       });
-      await reportError({ source: "worker", message: `Worker Redis startup failed: ${message}` });
       process.exit(1);
     }
-    logger.warn("Worker starting without Redis WS fanout", { error: message });
+    logger.warn("Worker starting without Redis WS fanout; scheduling reconnect");
+    redisReconnectTimer = setInterval(async () => {
+      const ok = await connectWorkerRedis(redisUrl);
+      if (ok && redisReconnectTimer) {
+        clearInterval(redisReconnectTimer);
+        redisReconnectTimer = null;
+      }
+    }, 15_000);
   }
 }
 
@@ -35,6 +61,10 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`Worker received ${signal}, shutting down gracefully...`);
+  if (redisReconnectTimer) {
+    clearInterval(redisReconnectTimer);
+    redisReconnectTimer = null;
+  }
   stopWorker();
   await wsHub.detachRedis().catch(() => {});
   await closeDatabase();

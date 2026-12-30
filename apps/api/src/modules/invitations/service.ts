@@ -69,11 +69,14 @@ export const invitationService = {
     input: { invitedEmail: string; role: "admin" | "member"; expiresInDays: number },
     meta: RequestMeta
   ): Promise<{ invitation: InvitationDTO; inviteToken?: string }> {
-    await authorizationService.requirePermission(
+    const preMembership = await authorizationService.requirePermission(
       householdId,
       actorUserId,
       "members:invite"
     );
+    if (preMembership.role === "admin" && input.role === "admin") {
+      throw AppError.forbidden("Only owners can invite another admin");
+    }
 
     const limit = await distributedRateLimiter.check(
       `invite:create:${householdId}`,
@@ -108,12 +111,15 @@ export const invitationService = {
 
     const created = await db.transaction(async (tx) => {
       // Re-verify active membership and permission inside transaction to close TOCTOU window
-      await authorizationService.requirePermissionTx(
+      const membership = await authorizationService.requirePermissionTx(
         tx,
         householdId,
         actorUserId,
         "members:invite"
       );
+      if (membership.role === "admin" && input.role === "admin") {
+        throw AppError.forbidden("Only owners can invite another admin");
+      }
 
       // Revoke any previous active invitation for the same (householdId, email) (CW-15)
       await tx
@@ -256,6 +262,14 @@ export const invitationService = {
         );
       }
 
+      if (candidate.invitedEmail.toLowerCase() !== userEmail) {
+        throw new AppError(
+          "INVITATION_EMAIL_MISMATCH",
+          "This invitation was issued for a different email address",
+          403
+        );
+      }
+
       if (candidate.revokedAt || candidate.acceptedAt) {
         throw new AppError(
           "INVITATION_INVALID",
@@ -269,14 +283,6 @@ export const invitationService = {
           "INVITATION_EXPIRED",
           "Invitation has expired",
           410
-        );
-      }
-
-      if (candidate.invitedEmail.toLowerCase() !== userEmail) {
-        throw new AppError(
-          "INVITATION_EMAIL_MISMATCH",
-          "This invitation was issued for a different email address",
-          403
         );
       }
 

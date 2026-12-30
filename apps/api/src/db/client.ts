@@ -24,7 +24,7 @@ export async function checkDatabaseHealth(): Promise<boolean> {
 
 /**
  * Verifies required schema objects from the latest migrations exist so /ready
- * fails closed (503) during schema drift instead of serving 500s on login (SA-01).
+ * fails closed (503) during schema drift instead of serving 500s on login (SA-01, AUD-01).
  */
 export async function checkSchemaReadiness(): Promise<boolean> {
   try {
@@ -37,6 +37,12 @@ export async function checkSchemaReadiness(): Promise<boolean> {
           WHERE table_schema = 'public'
             AND table_name = 'users'
             AND column_name = 'email_verified_at'
+        )
+        AND to_regclass('public.users_email_lower_unique') IS NOT NULL
+        AND EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conname = 'users_email_normalized_chk'
         )
       ) AS ready
     `;

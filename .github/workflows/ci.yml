@@ -172,3 +172,28 @@ jobs:
           path: |
             sbom-api.spdx.json
             sbom-web.spdx.json
+
+  security-scans:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Secret Scanning (Trivy fs secrets) (AUD-05)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          severity: CRITICAL,HIGH,MEDIUM
+          exit-code: "1"
+
+      - name: SAST Scan (Semgrep) (AUD-05)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src:ro" -w /src semgrep/semgrep:1.104.0 \
+            semgrep scan --config p/owasp-top-ten --config p/typescript --config p/javascript \
+            --error --no-git-ignore --metrics=off \
+            --exclude node_modules --exclude dist --exclude coverage \
+            --exclude apps/api/test --exclude apps/web/src/test --exclude e2e

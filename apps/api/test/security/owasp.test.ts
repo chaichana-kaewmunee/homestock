@@ -76,7 +76,7 @@ describe("OWASP A01 — Complete Permission Matrix", () => {
       ["member", "owner", "member", false],
       ["admin", "owner", "admin", false],
       ["admin", "member", "owner", false],
-      ["admin", "member", "admin", true],
+      ["admin", "member", "admin", false],
       ["admin", "admin", "member", false],
       ["admin", "admin", undefined, false],
       ["owner", "admin", "owner", true],
@@ -972,5 +972,100 @@ describe("WebSocket Connection Limit & Isolation", () => {
       const res = await app.handle(req);
       expect([401, 403, 404, 405]).toContain(res.status);
     }
+  });
+
+  it("AUD-01, AUD-02, AUD-03, AUD-06..10: schema readiness 0008, fallback alert, owner-only admin invite, HTTPS webhooks, sanitized migrate errors, worker reconnect, compose /ready, and invite email-first check", async () => {
+    const clientText = await Bun.file(
+      `${import.meta.dir}/../../src/db/client.ts`
+    ).text();
+    expect(clientText).toContain("users_email_lower_unique");
+    expect(clientText).toContain("users_email_normalized_chk");
+
+    const rlText = await Bun.file(
+      `${import.meta.dir}/../../src/security/rate-limiter.ts`
+    ).text();
+    expect(rlText).toContain("reportError(");
+
+    const invServiceText = await Bun.file(
+      `${import.meta.dir}/../../src/modules/invitations/service.ts`
+    ).text();
+    expect(invServiceText).toContain("Only owners can invite another admin");
+    const emailCheckIdx = invServiceText.indexOf("candidate.invitedEmail.toLowerCase() !== userEmail");
+    const revokedCheckIdx = invServiceText.indexOf("if (candidate.revokedAt || candidate.acceptedAt)");
+    expect(emailCheckIdx).toBeGreaterThan(-1);
+    expect(emailCheckIdx).toBeLessThan(revokedCheckIdx);
+
+    const migrateText = await Bun.file(
+      `${import.meta.dir}/../../src/db/migrate.ts`
+    ).text();
+    expect(migrateText).toContain("sanitizeErrorMessage(err)");
+
+    const workerText = await Bun.file(
+      `${import.meta.dir}/../../src/worker.ts`
+    ).text();
+    expect(workerText).toContain("redisReconnectTimer");
+    expect(workerText).toContain("connectWorkerRedis");
+
+    const composeText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/docker-compose.prod.yml`
+    ).text();
+    expect(composeText).toContain("fetch('http://localhost:3001/ready')");
+
+    const nginxProdText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/docker/nginx.prod.conf`
+    ).text();
+    expect(nginxProdText).toContain("zone=api_limit");
+    expect(nginxProdText).toContain("limit_req zone=api_limit");
+
+    const ctxText = await Bun.file(
+      `${import.meta.dir}/../../../web/src/lib/context.tsx`
+    ).text();
+    expect(ctxText).toContain("localStorage.removeItem(ACTIVE_HOUSEHOLD_KEY)");
+
+    const ciText = await Bun.file(
+      `${import.meta.dir}/../../../../.github/workflows/ci.yml`
+    ).text();
+    expect(ciText).toContain("scanners: secret");
+    expect(ciText).toContain("semgrep/semgrep:");
+
+    // AUD-06: production config rejects http:// webhooks and unsigned MAIL_WEBHOOK_URL
+    const httpWebhookProc = Bun.spawnSync(
+      ["bun", "-e", "import './src/config/env.ts'"],
+      {
+        cwd: `${import.meta.dir}/../..`,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
+          SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+          COOKIE_SECURE: "true",
+          WEB_ORIGIN: "https://homestock-web.vercel.app",
+          CORS_ORIGINS: "https://homestock-web.vercel.app",
+          ERROR_REPORTING_WEBHOOK_URL: "http://insecure-hook.example.com/report",
+        },
+      }
+    );
+    expect(httpWebhookProc.exitCode).not.toBe(0);
+    expect(httpWebhookProc.stderr.toString()).toContain("https://");
+
+    const unsignedMailProc = Bun.spawnSync(
+      ["bun", "-e", "import './src/config/env.ts'"],
+      {
+        cwd: `${import.meta.dir}/../..`,
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
+          SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+          COOKIE_SECURE: "true",
+          WEB_ORIGIN: "https://homestock-web.vercel.app",
+          CORS_ORIGINS: "https://homestock-web.vercel.app",
+          MAIL_WEBHOOK_URL: "https://mail-relay.example.com/send",
+          WEBHOOK_SIGNING_SECRET: "",
+        },
+      }
+    );
+    expect(unsignedMailProc.exitCode).not.toBe(0);
+    expect(unsignedMailProc.stderr.toString()).toContain("WEBHOOK_SIGNING_SECRET");
   });
 });

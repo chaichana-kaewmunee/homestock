@@ -99,6 +99,9 @@ export function assertCanManageTargetMember(
     if (newRole === "owner") {
       throw AppError.forbidden("Admins cannot promote a member to owner");
     }
+    if (newRole === "admin") {
+      throw AppError.forbidden("Only owners can promote a member to admin");
+    }
   }
 }
 
