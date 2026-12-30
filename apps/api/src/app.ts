@@ -3,8 +3,8 @@ import { cors } from "@elysiajs/cors";
 import { openapi } from "@elysiajs/openapi";
 import { Elysia } from "elysia";
 import { config } from "./config/env";
-import { checkDatabaseHealth } from "./db/client";
-import { AppError } from "./lib/errors";
+import { checkDatabaseHealth, checkSchemaReadiness } from "./db/client";
+import { AppError, sanitizeErrorMessage } from "./lib/errors";
 import { logger } from "./lib/logger";
 import { reportError } from "./lib/observability";
 import { fail, ok } from "./lib/response";
@@ -26,8 +26,17 @@ import { distributedRateLimiter } from "./security/rate-limiter";
 import { websocketRoutes } from "./websocket/routes";
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const requestIds = new WeakMap<Request, string>();
 const v1ForwardedRequests = new WeakSet<Request>();
+
+export function resolveRequestId(rawHeader: string | null): string {
+  const trimmed = rawHeader?.trim();
+  if (trimmed && REQUEST_ID_PATTERN.test(trimmed)) {
+    return trimmed;
+  }
+  return randomUUID();
+}
 
 export function createApp() {
   const baseApp = new Elysia({
@@ -59,7 +68,7 @@ export function createApp() {
 
   const configuredApp = appWithDocs
     .onRequest(async ({ request, set, server }) => {
-      const requestId = request.headers.get("x-request-id") ?? randomUUID();
+      const requestId = resolveRequestId(request.headers.get("x-request-id"));
       requestIds.set(request, requestId);
       set.headers["X-Request-Id"] = requestId;
       set.headers["X-Content-Type-Options"] = "nosniff";
@@ -96,6 +105,12 @@ export function createApp() {
           throw AppError.rateLimited();
         }
       } else if (url.pathname.startsWith("/api/")) {
+        // SA-06: Prevent browser/proxy caching of authenticated API JSON responses
+        set.headers["Cache-Control"] = "no-store";
+        const currentVary = String(set.headers.Vary ?? set.headers.vary ?? "");
+        if (!currentVary.toLowerCase().includes("cookie")) {
+          set.headers.Vary = currentVary ? `${currentVary}, Cookie` : "Cookie, Origin";
+        }
         // Soft-deprecate unversioned /api/* transition alias (CW-10 Phase 1).
         // Requests rewritten from /api/v1/* return early above.
         if (!url.pathname.startsWith("/api/v1/")) {
@@ -146,9 +161,8 @@ export function createApp() {
       }
 
       const reqPath = new URL(request.url).pathname;
-      const rawErrMsg = error instanceof Error ? error.message : String(error);
-      // Strip Drizzle query parameter values so password hashes, emails, or tokens never leak to logs
-      const errMsg = rawErrMsg.replace(/\nparams:[\s\S]*$/i, "\nparams: [REDACTED]");
+      // SA-03: Centralized redaction strips Drizzle params, URI credentials, and tokens
+      const errMsg = sanitizeErrorMessage(error, 1000);
       logger.error("Unhandled API error", {
         requestId,
         path: reqPath,
@@ -180,9 +194,19 @@ export function createApp() {
         set.status = 503;
         return fail("INTERNAL_SERVER_ERROR", "Service unavailable");
       }
+      // SA-01: Fail closed if required schema migrations have not been applied yet
+      const schemaOk = await checkSchemaReadiness();
+      if (!schemaOk) {
+        logger.error("Readiness check failed: database schema is behind application version");
+        set.status = 503;
+        return fail("INTERNAL_SERVER_ERROR", "Service unavailable");
+      }
       const redisOk = config.redisUrl
         ? await distributedRateLimiter.isHealthy()
         : true;
+      if (!redisOk) {
+        logger.warn("Readiness check degraded: Redis is unhealthy");
+      }
       return ok({ status: redisOk ? "ready" : "degraded" });
     })
     .use(authRoutes)
@@ -206,9 +230,14 @@ export function createApp() {
     url.pathname = url.pathname.replace(/^\/api\/v1(?=\/|$)/, "/api");
     const method = request.method.toUpperCase();
     const hasBody = method !== "GET" && method !== "HEAD";
+    // SA-14: Propagate validated outer X-Request-Id so inner logs match client response header
+    const forwardedHeaders = new Headers(request.headers);
+    const outerRequestId =
+      requestIds.get(request) ?? resolveRequestId(request.headers.get("x-request-id"));
+    forwardedHeaders.set("x-request-id", outerRequestId);
     const forwarded = new Request(url.toString(), {
       method,
-      headers: request.headers,
+      headers: forwardedHeaders,
       body: hasBody ? request.body : undefined,
       ...(hasBody ? { duplex: "half" as const } : {}),
     });
@@ -216,6 +245,15 @@ export function createApp() {
     const response = await configuredApp.handle(forwarded);
     const headers = new Headers(response.headers);
     headers.set("X-API-Version", "v1");
+    headers.set("Cache-Control", "no-store");
+    const varyVal = headers.get("vary") ?? "";
+    const varyParts = varyVal
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (!varyParts.some((p) => p.toLowerCase() === "cookie")) varyParts.push("Cookie");
+    if (!varyParts.some((p) => p.toLowerCase() === "origin")) varyParts.push("Origin");
+    headers.set("Vary", varyParts.join(", "));
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,

@@ -5,8 +5,28 @@ import { AppError } from "./errors";
 import { sha256Hex } from "../security/crypto";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const IN_PROGRESS_LEASE_MS = 60 * 1000; // 60 seconds stale-claim recovery (HS-08)
+// Exceeds Nginx proxy_read_timeout (30s) while recovering crashed claims before 24h (SA-20)
+const IN_PROGRESS_LEASE_MS = 60 * 1000;
 const MAX_KEY_LENGTH = 128;
+
+/**
+ * Deterministic JSON serializer that sorts object keys recursively so semantically
+ * identical payloads with differing key orders yield the same requestHash (SA-20).
+ */
+export function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const entries = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJsonStringify(obj[k])}`);
+  return `{${entries.join(",")}}`;
+}
 
 export interface IdempotencyOptions<T> {
   request: Request;
@@ -45,7 +65,7 @@ export async function withIdempotency<T>(
     );
   }
 
-  const requestHash = sha256Hex(JSON.stringify(opts.payload ?? null));
+  const requestHash = sha256Hex(canonicalJsonStringify(opts.payload ?? null));
   const path = new URL(opts.request.url).pathname;
   const method = opts.request.method.toUpperCase();
   const now = new Date();

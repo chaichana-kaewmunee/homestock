@@ -38,6 +38,7 @@ TABLES=(
   categories inventory_items inventory_movements
   notifications notification_reads notification_preferences notification_jobs
   shopping_list_items audit_logs idempotency_keys password_reset_tokens
+  email_verification_tokens
 )
 
 src_table_total=$(psql "$SOURCE_DB_URL" -t -A -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'public';")

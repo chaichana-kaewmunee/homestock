@@ -17,6 +17,7 @@ import {
   requireAuth,
 } from "../../middleware/auth";
 import { distributedRateLimiter } from "../../security/rate-limiter";
+import { wsTicketStore } from "../../websocket/tickets";
 import { authService } from "./service";
 
 export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
@@ -97,6 +98,23 @@ export const authRoutes = new Elysia({ prefix: "/api/auth", tags: ["Auth"] })
   .get("/me", async ({ request }) => {
     const auth = await requireAuth(request);
     return ok({ user: auth.user });
+  })
+  .post("/ws-ticket", async ({ request, server }) => {
+    // SA-05: Issues a short-lived, single-use opaque ticket for cross-origin WebSocket auth
+    const auth = await requireAuth(request);
+    const clientIp = getClientIp(request, server);
+    const [userLimit, ipLimit] = await Promise.all([
+      distributedRateLimiter.check(`ws:ticket:user:${auth.user.id}`, 30, 60),
+      distributedRateLimiter.check(`ws:ticket:ip:${clientIp}`, 60, 60),
+    ]);
+    if (!userLimit.allowed || !ipLimit.allowed) {
+      throw AppError.rateLimited();
+    }
+    const issued = await wsTicketStore.issue({
+      userId: auth.user.id,
+      sessionId: auth.sessionId,
+    });
+    return ok(issued);
   })
   .post("/forgot-password", async ({ body, request, server }) => {
     const meta = getRequestMeta(request, server);

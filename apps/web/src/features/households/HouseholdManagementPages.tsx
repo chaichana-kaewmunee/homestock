@@ -182,14 +182,20 @@ export function MembersPage() {
     try {
       const res = await apiRequest<{
         invitation: InvitationDTO;
-        inviteToken: string;
+        inviteToken?: string;
       }>(`/api/households/${activeHousehold.id}/invitations`, {
         method: "POST",
         body: JSON.stringify({ invitedEmail, role, expiresInDays: 7 }),
       });
       setInvitedEmail("");
       setTokenCopied(false);
-      setCreatedToken(res.data.inviteToken);
+      if (res.data.inviteToken) {
+        setCreatedToken(res.data.inviteToken);
+      } else {
+        setFeedback(
+          "Invitation created and sent by email to the invited address."
+        );
+      }
       await load();
     } catch (err) {
       setError(

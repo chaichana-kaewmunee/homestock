@@ -8,9 +8,17 @@ import { sessions, users } from "../db/schema/index";
 import { resolveSessionFromRequest } from "../middleware/auth";
 import { authorizationService } from "../security/authorization";
 import { assertWebSocketOrigin } from "../security/csrf";
+import { SlidingWindowRateLimiter } from "../security/rate-limiter";
 import { wsHub } from "./hub";
+import { wsTicketStore } from "./tickets";
+
+const MAX_SUBSCRIPTIONS_PER_SOCKET = 25;
+const WS_MESSAGES_PER_10S = 30;
+const WS_AUTH_TIMEOUT_MS = 5_000;
+const wsMessageLimiter = new SlidingWindowRateLimiter(10_000);
 
 const wsClientMessageSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("auth"), ticket: z.string().trim().min(16).max(256) }),
   z.object({ action: z.literal("subscribe"), householdId: uuidSchema }),
   z.object({ action: z.literal("unsubscribe"), householdId: uuidSchema }),
   z.object({ action: z.literal("ping") }),
@@ -20,6 +28,8 @@ interface WsSocketData {
   clientId?: string;
   userId?: string;
   sessionId?: string;
+  subscribedCount?: number;
+  authTimer?: ReturnType<typeof setTimeout>;
 }
 
 async function isSessionStillActive(
@@ -44,7 +54,52 @@ async function isSessionStillActive(
   return Boolean(row);
 }
 
+function registerAuthenticatedSocket(
+  ws: { send: (data: string) => void; close: (code?: number, reason?: string) => void },
+  data: WsSocketData,
+  userId: string,
+  sessionId: string
+): boolean {
+  if (data.authTimer) {
+    clearTimeout(data.authTimer);
+    data.authTimer = undefined;
+  }
+  const clientId = randomUUID();
+  data.clientId = clientId;
+  data.userId = userId;
+  data.sessionId = sessionId;
+  data.subscribedCount = 0;
+
+  const registered = wsHub.register({
+    id: clientId,
+    userId,
+    sessionId,
+    subscribedHouseholds: new Set<string>(),
+    send: (payload: string) => ws.send(payload),
+    close: (code?: number, reason?: string) => ws.close(code, reason),
+  });
+
+  if (!registered) {
+    ws.close(4008, "Connection limit exceeded");
+    return false;
+  }
+
+  ws.send(
+    JSON.stringify({
+      event: "connection.ready",
+      eventId: randomUUID(),
+      householdId: null,
+      occurredAt: new Date().toISOString(),
+      payload: { userId },
+    })
+  );
+  return true;
+}
+
 export const websocketRoutes = new Elysia().ws("/ws", {
+  // SA-10: Enforce pre-parse frame size limit at Bun/Elysia transport layer
+  maxPayloadLength: MAX_WS_MESSAGE_BYTES,
+
   async open(ws) {
     const rawRequest = ws.data.request;
     if (!assertWebSocketOrigin(rawRequest)) {
@@ -58,48 +113,23 @@ export const websocketRoutes = new Elysia().ws("/ws", {
     } catch {
       auth = null;
     }
-    if (!auth) {
-      ws.close(4001, "Authentication required");
-      return;
-    }
-
-    const clientId = randomUUID();
     const data = ws.data as WsSocketData;
-    data.clientId = clientId;
-    data.userId = auth.user.id;
-    data.sessionId = auth.sessionId;
 
-    const registered = wsHub.register({
-      id: clientId,
-      userId: auth.user.id,
-      sessionId: auth.sessionId,
-      subscribedHouseholds: new Set<string>(),
-      send: (payload: string) => ws.send(payload),
-      close: (code?: number, reason?: string) => ws.close(code, reason),
-    });
-
-    if (!registered) {
-      ws.close(4008, "Connection limit exceeded");
+    if (auth) {
+      registerAuthenticatedSocket(ws, data, auth.user.id, auth.sessionId);
       return;
     }
 
-    ws.send(
-      JSON.stringify({
-        event: "connection.ready",
-        eventId: randomUUID(),
-        householdId: null,
-        occurredAt: new Date().toISOString(),
-        payload: { userId: auth.user.id },
-      })
-    );
+    // SA-05: Allow cross-origin clients to authenticate via single-use ticket as first message
+    data.authTimer = setTimeout(() => {
+      if (!data.clientId) {
+        ws.close(4001, "Authentication required");
+      }
+    }, WS_AUTH_TIMEOUT_MS);
   },
 
   async message(ws, rawMessage) {
     const data = ws.data as WsSocketData;
-    if (!data.clientId || !data.userId || !data.sessionId) {
-      ws.close(4001, "Authentication required");
-      return;
-    }
 
     const serialized =
       typeof rawMessage === "string" ? rawMessage : JSON.stringify(rawMessage);
@@ -139,6 +169,58 @@ export const websocketRoutes = new Elysia().ws("/ws", {
     }
 
     const msg = parsed.data;
+
+    // Handle first-message ticket auth for cross-origin WS connections (SA-05)
+    if (!data.clientId || !data.userId || !data.sessionId) {
+      if (msg.action !== "auth") {
+        ws.close(4001, "Authentication required");
+        return;
+      }
+      const ticketPayload = await wsTicketStore.consume(msg.ticket);
+      if (!ticketPayload) {
+        ws.close(4001, "Invalid or expired WebSocket ticket");
+        return;
+      }
+      const active = await isSessionStillActive(
+        ticketPayload.sessionId,
+        ticketPayload.userId
+      );
+      if (!active) {
+        ws.close(4001, "Session revoked or account disabled");
+        return;
+      }
+      registerAuthenticatedSocket(
+        ws,
+        data,
+        ticketPayload.userId,
+        ticketPayload.sessionId
+      );
+      return;
+    }
+
+    if (msg.action === "auth") {
+      return;
+    }
+
+    // SA-10: Per-socket message rate limiting prevents subscribe/ping DB amplification
+    const msgLimit = wsMessageLimiter.check(
+      `ws:msg:${data.clientId}`,
+      WS_MESSAGES_PER_10S,
+      10
+    );
+    if (!msgLimit.allowed) {
+      ws.send(
+        JSON.stringify({
+          event: "subscription.error",
+          eventId: randomUUID(),
+          householdId: null,
+          occurredAt: new Date().toISOString(),
+          payload: { message: "Message rate limit exceeded" },
+        })
+      );
+      return;
+    }
+
     if (msg.action === "ping") {
       ws.send(JSON.stringify({ event: "pong", occurredAt: new Date().toISOString() }));
       return;
@@ -146,6 +228,20 @@ export const websocketRoutes = new Elysia().ws("/ws", {
 
     if (msg.action === "unsubscribe") {
       wsHub.unsubscribe(data.clientId, msg.householdId);
+      data.subscribedCount = Math.max(0, (data.subscribedCount ?? 1) - 1);
+      return;
+    }
+
+    if ((data.subscribedCount ?? 0) >= MAX_SUBSCRIPTIONS_PER_SOCKET) {
+      ws.send(
+        JSON.stringify({
+          event: "subscription.error",
+          eventId: randomUUID(),
+          householdId: msg.householdId,
+          occurredAt: new Date().toISOString(),
+          payload: { message: "Subscription limit exceeded" },
+        })
+      );
       return;
     }
 
@@ -176,6 +272,7 @@ export const websocketRoutes = new Elysia().ws("/ws", {
     }
 
     wsHub.subscribe(data.clientId, msg.householdId);
+    data.subscribedCount = (data.subscribedCount ?? 0) + 1;
     ws.send(
       JSON.stringify({
         event: "subscription.confirmed",
@@ -189,6 +286,10 @@ export const websocketRoutes = new Elysia().ws("/ws", {
 
   close(ws) {
     const data = ws.data as WsSocketData;
+    if (data.authTimer) {
+      clearTimeout(data.authTimer);
+      data.authTimer = undefined;
+    }
     if (data.clientId) {
       wsHub.unregister(data.clientId);
     }

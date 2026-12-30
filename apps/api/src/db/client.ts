@@ -22,6 +22,30 @@ export async function checkDatabaseHealth(): Promise<boolean> {
   }
 }
 
+/**
+ * Verifies required schema objects from the latest migrations exist so /ready
+ * fails closed (503) during schema drift instead of serving 500s on login (SA-01).
+ */
+export async function checkSchemaReadiness(): Promise<boolean> {
+  try {
+    const [row] = await sqlClient<Array<{ ready: boolean }>>`
+      SELECT (
+        to_regclass('public.email_verification_tokens') IS NOT NULL
+        AND EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'users'
+            AND column_name = 'email_verified_at'
+        )
+      ) AS ready
+    `;
+    return Boolean(row?.ready);
+  } catch {
+    return false;
+  }
+}
+
 export async function closeDatabase(): Promise<void> {
   await sqlClient.end({ timeout: 5 });
 }

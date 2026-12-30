@@ -133,6 +133,7 @@ jobs:
           docker compose -f infrastructure/docker/docker-compose.prod.yml config --quiet
           docker run --rm --entrypoint test homestock-api:ci -f /app/apps/api/src/worker.ts
           docker run --rm --entrypoint test homestock-api:ci -f /app/apps/api/src/index.ts
+          docker run --rm --entrypoint sh homestock-api:ci -c "test ! -d /app/apps/api/src/db/seeds"
 
       - name: Scan API image with Trivy (HIGH, CRITICAL)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0

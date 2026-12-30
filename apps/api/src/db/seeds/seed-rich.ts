@@ -1,7 +1,9 @@
-import { and, eq, inArray } from "drizzle-orm";
-import { roundQuantity } from "@homestock/shared";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { getLocalDateString, roundQuantity } from "@homestock/shared";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
+import { buildNotificationIdempotencyKey } from "../../workers/notification-worker";
 import { closeDatabase, db } from "../client";
+import { assertSafeSeedEnvironment, resolveSeedPassword } from "./guard";
 import {
   auditLogs,
   categories,
@@ -24,19 +26,12 @@ import {
  * pagination, search, filter, sort, calendar, dashboard, RBAC, and edge-case testing.
  *
  * SAFETY:
- * - Strictly refuses to run when NODE_ENV === "production".
- * - Pass `--reset` to safely remove ONLY seed-owned households/users (cascade) and re-seed.
- * - Never touches unrelated database rows.
- * - Note: HomeStock has no `price` column in its schema; quantities, dates, thresholds,
- *   expiry milestones, storage locations, roles, and movement types are varied instead.
- *
- * Demo logins (all use password `Demo1234!`):
- *   - demo@homestock.local          (Owner of Bangkok Family Home, Member of Chiang Mai Condo)
- *   - mock-admin@homestock.local    (Admin of Bangkok Family Home, Owner of Chiang Mai Condo)
- *   - mock-member1@homestock.local  (Member of Bangkok Family Home)
- *   - mock-member2@homestock.local  (Member of Bangkok Family Home, Admin of Chiang Mai Condo)
- *   - mock-solo@homestock.local     (Owner of Empty Starter Flat — empty-state testing)
- *   - mock-inactive@homestock.local (Disabled account — isActive: false)
+ * - Fail-closed guard: runs ONLY in NODE_ENV=development|test against local DBs (SA-02).
+ * - Uses SEED_DEMO_PASSWORD env var or ephemeral CSPRNG password (never hardcoded).
+ * - Pass `--reset` to safely remove ONLY seed-owned households/users inside a single
+ *   transaction after verifying no unrelated households are linked (SA-08).
+ * - Schema supports `unit_price` and `barcode` (added in migration 0006); this seed
+ *   focuses on varied quantities, dates, thresholds, milestones, locations, and roles.
  */
 
 const SEED_USER_EMAILS = [
@@ -57,8 +52,7 @@ const SEED_HOUSEHOLD_NAMES = [
 const shouldReset = process.argv.includes("--reset");
 
 function addDaysDateOnly(days: number): string {
-  const d = new Date(Date.now() + days * 86_400_000);
-  return d.toISOString().slice(0, 10);
+  return getLocalDateString("Asia/Bangkok", new Date(Date.now() + days * 86_400_000));
 }
 
 function addDaysTimestamp(days: number, hoursOffset = 0): Date {
@@ -337,16 +331,37 @@ const CONDO_ITEMS: CatalogSeedItem[] = [
   { name: "Expired Cold-Pressed Juice", cat: "Drinks", location: "Fridge", unit: "bottles", qty: 0.25, threshold: 1, purchaseOffset: -10, expiryOffset: -3 },
 ];
 
-async function cleanupSeedData(): Promise<void> {
-  const existingUsers = await db
+type SeedTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function cleanupSeedData(tx: SeedTx): Promise<void> {
+  const existingUsers = await tx
     .select({ id: users.id })
     .from(users)
     .where(inArray(users.email, [...SEED_USER_EMAILS]));
   const userIds = existingUsers.map((u) => u.id);
 
   if (userIds.length > 0) {
+    // SA-08: Refuse destructive reset if any seed email belongs to a non-seed household
+    const foreignMemberships = await tx
+      .select({ householdId: householdMembers.householdId })
+      .from(householdMembers)
+      .innerJoin(households, eq(householdMembers.householdId, households.id))
+      .where(
+        and(
+          inArray(householdMembers.userId, userIds),
+          notInArray(households.name, [...SEED_HOUSEHOLD_NAMES])
+        )
+      )
+      .limit(1);
+
+    if (foreignMemberships.length > 0) {
+      throw new Error(
+        "Refusing --reset: one or more seed user emails are linked to non-seed households."
+      );
+    }
+
     // Delete only households created by seed users matching our canonical seed names
-    await db
+    await tx
       .delete(households)
       .where(
         and(
@@ -354,63 +369,66 @@ async function cleanupSeedData(): Promise<void> {
           inArray(households.name, [...SEED_HOUSEHOLD_NAMES])
         )
       );
-    await db.delete(users).where(inArray(users.id, userIds));
+    await tx.delete(users).where(inArray(users.id, userIds));
   }
 }
 
 async function seedRich(): Promise<void> {
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("Refusing to run rich mock data seed in NODE_ENV=production!");
-  }
+  assertSafeSeedEnvironment();
 
-  if (shouldReset) {
-    console.log("Resetting previous rich seed data (seed-owned rows only)...");
-    await cleanupSeedData();
-  }
-
-  const [existingAdmin] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.email, "mock-admin@homestock.local"))
-    .limit(1);
-
-  if (existingAdmin) {
-    console.log("Rich seed data already exists. Pass --reset to recreate it safely.");
-    return;
-  }
-
-  // If legacy minimal demo@homestock.local already exists, reuse or remove it so we start clean
-  const [legacyDemo] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.email, "demo@homestock.local"))
-    .limit(1);
-  if (legacyDemo) {
-    await db
-      .delete(households)
-      .where(
-        and(
-          eq(households.createdBy, legacyDemo.id),
-          eq(households.name, "Bangkok Family Home")
-        )
-      );
-  }
-
-  const passwordHash = await Bun.password.hash("Demo1234!", {
+  const { password, source: passwordSource } = resolveSeedPassword();
+  const passwordHash = await Bun.password.hash(password, {
     algorithm: "argon2id",
   });
 
   const summary: Record<string, number> = {};
+  let skipped = false;
 
+  // SA-08: Wrap optional reset, legacy cleanup, and all inserts in a single transaction
   await db.transaction(async (tx) => {
+    if (shouldReset) {
+      console.log("Resetting previous rich seed data (seed-owned rows only)...");
+      await cleanupSeedData(tx);
+    }
+
+    const [existingAdmin] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "mock-admin@homestock.local"))
+      .limit(1);
+
+    if (existingAdmin) {
+      console.log("Rich seed data already exists. Pass --reset to recreate it safely.");
+      skipped = true;
+      return;
+    }
+
+    // If legacy minimal demo@homestock.local already exists, reuse it and reset only
+    // its canonical seed household inside the same transaction (SA-08).
+    const [legacyDemo] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, "demo@homestock.local"))
+      .limit(1);
+    if (legacyDemo) {
+      await tx
+        .delete(households)
+        .where(
+          and(
+            eq(households.createdBy, legacyDemo.id),
+            eq(households.name, "Bangkok Family Home")
+          )
+        );
+    }
+
     // 1. Users (6)
     const userDefs = [
-      { name: "Demo Owner", email: "demo@homestock.local", isActive: true },
-      { name: "Admin Niran", email: "mock-admin@homestock.local", isActive: true },
-      { name: "Member Mali", email: "mock-member1@homestock.local", isActive: true },
-      { name: "Member Somchai", email: "mock-member2@homestock.local", isActive: true },
-      { name: "Solo Kanya", email: "mock-solo@homestock.local", isActive: true },
-      { name: "Disabled Account", email: "mock-inactive@homestock.local", isActive: false },
+      { name: "Demo Owner", email: "demo@homestock.local", isActive: true, verified: true },
+      { name: "Admin Niran", email: "mock-admin@homestock.local", isActive: true, verified: true },
+      { name: "Member Mali", email: "mock-member1@homestock.local", isActive: true, verified: true },
+      { name: "Member Somchai", email: "mock-member2@homestock.local", isActive: true, verified: true },
+      { name: "Solo Kanya", email: "mock-solo@homestock.local", isActive: true, verified: true },
+      { name: "Disabled Account", email: "mock-inactive@homestock.local", isActive: false, verified: false },
     ];
 
     const userMap = new Map<string, string>();
@@ -425,6 +443,7 @@ async function seedRich(): Promise<void> {
             email: u.email,
             passwordHash,
             isActive: u.isActive,
+            emailVerifiedAt: u.verified ? new Date() : null,
           })
           .returning({ id: users.id });
         userMap.set(u.email, inserted!.id);
@@ -737,8 +756,14 @@ async function seedRich(): Promise<void> {
               ? "Expires today! Consider using it soon."
               : `Expires in ${item.expiryOffset} day(s).`
             : `Only ${item.qty} ${item.unit} left (threshold: ${item.threshold}).`;
-      const bucket =
+      const expiryDateStr =
         type === "low_stock" ? addDaysDateOnly(0) : addDaysDateOnly(item.expiryOffset ?? 0);
+      const bucket =
+        type === "low_stock"
+          ? `day:${expiryDateStr}`
+          : type === "expired"
+            ? `exp:${expiryDateStr}`
+            : `milestone:${[0, 1, 3, 7].find((o) => (item.expiryOffset ?? 7) <= o) ?? 7}:${expiryDateStr}`;
 
       const [notif] = await tx
         .insert(notifications)
@@ -748,7 +773,12 @@ async function seedRich(): Promise<void> {
           type,
           title,
           message,
-          idempotencyKey: `seed:${hh1!.id}:${item.id}:${type}:${bucket}`,
+          idempotencyKey: buildNotificationIdempotencyKey(
+            hh1!.id,
+            item.id,
+            type,
+            bucket
+          ),
           createdAt: addDaysTimestamp(-(i % 14), -i),
         })
         .returning({ id: notifications.id });
@@ -853,8 +883,11 @@ async function seedRich(): Promise<void> {
     summary.password_reset_tokens = 2;
   });
 
+  if (skipped) return;
   console.log("Rich seed completed successfully!");
-  console.log("Demo login: demo@homestock.local / Demo1234!");
+  console.log(
+    `Seed password source: ${passwordSource === "env" ? "SEED_DEMO_PASSWORD" : "ephemeral CSPRNG value (not logged)"}.`
+  );
   console.log("Summary of inserted rows:");
   for (const [table, cnt] of Object.entries(summary)) {
     console.log(`  ${table.padEnd(28)} ${cnt}`);

@@ -20,6 +20,19 @@ interface RequestMeta {
   userAgent: string | null;
 }
 
+/**
+ * Masks peer email addresses for member-role viewers (data minimization, SA-19).
+ * Example: "mali@example.com" -> "m***@example.com".
+ */
+export function maskEmail(email: string): string {
+  const atIndex = email.indexOf("@");
+  if (atIndex <= 0) return "***";
+  const local = email.slice(0, atIndex);
+  const domain = email.slice(atIndex + 1);
+  if (local.length <= 1) return `*@${domain}`;
+  return `${local[0]}***@${domain}`;
+}
+
 export const householdService = {
   async listForUser(userId: string): Promise<HouseholdDTO[]> {
     const rows = await db
@@ -303,11 +316,13 @@ export const householdService = {
     householdId: string,
     userId: string
   ): Promise<HouseholdMemberDTO[]> {
-    await authorizationService.requirePermission(
+    const membership = await authorizationService.requirePermission(
       householdId,
       userId,
       "members:view"
     );
+    const canViewFullEmail =
+      membership.role === "owner" || membership.role === "admin";
 
     const rows = await db
       .select({
@@ -324,7 +339,8 @@ export const householdService = {
     return rows.map((r) => ({
       userId: r.userId,
       name: r.name,
-      email: r.email,
+      email:
+        canViewFullEmail || r.userId === userId ? r.email : maskEmail(r.email),
       role: r.role,
       joinedAt: r.joinedAt.toISOString(),
     }));

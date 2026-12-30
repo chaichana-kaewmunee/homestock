@@ -1,4 +1,5 @@
 import { RedisClient } from "bun";
+import { sanitizeErrorMessage } from "../lib/errors";
 import { logger } from "../lib/logger";
 
 export interface RateLimitResult {
@@ -164,7 +165,7 @@ export class DistributedRateLimiter {
       if (!this.warnedFallback) {
         this.warnedFallback = true;
         logger.warn("Redis rate limiter unavailable; falling back to in-memory", {
-          error: err instanceof Error ? err.message : String(err),
+          error: sanitizeErrorMessage(err),
         });
       }
       return this.fallback.check(key, maxRequests, windowSeconds);

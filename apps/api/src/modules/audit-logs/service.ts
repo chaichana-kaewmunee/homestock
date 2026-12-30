@@ -2,6 +2,7 @@ import { and, count, desc, eq } from "drizzle-orm";
 import type { AuditLogDTO } from "@homestock/shared";
 import { db } from "../../db/client";
 import { auditLogs, users } from "../../db/schema/index";
+import { sanitizeErrorMessage } from "../../lib/errors";
 import { logger } from "../../lib/logger";
 import { authorizationService } from "../../security/authorization";
 import { redactSecrets } from "../../security/crypto";
@@ -47,7 +48,7 @@ export const auditLogService = {
     } catch (err: unknown) {
       logger.error("Failed to persist audit log", {
         action: input.action,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeErrorMessage(err),
       });
     }
   },

@@ -1,5 +1,6 @@
 import { config } from "./config/env";
 import { closeDatabase } from "./db/client";
+import { sanitizeErrorMessage } from "./lib/errors";
 import { logger } from "./lib/logger";
 import { reportError } from "./lib/observability";
 import { wsHub } from "./websocket/hub";
@@ -15,7 +16,7 @@ if (config.redisUrl) {
     await wsHub.attachRedis(config.redisUrl);
     logger.info("Worker Redis publisher attached");
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = sanitizeErrorMessage(err);
     if (config.requireRedis) {
       logger.error("REQUIRE_REDIS=true and Redis is unreachable; aborting worker startup", {
         error: message,

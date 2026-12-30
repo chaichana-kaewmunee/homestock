@@ -133,7 +133,7 @@ describe.skipIf(!dbAvailable)("Concurrency & Race Conditions", () => {
 
     const attempts = Array.from({ length: 5 }, () =>
       invitationService.accept(
-        inviteToken,
+        inviteToken!,
         { id: inviteeId, email: inviteeEmail },
         { ipAddress: "127.0.0.1", userAgent: "bun-test" }
       )

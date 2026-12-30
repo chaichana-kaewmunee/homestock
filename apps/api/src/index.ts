@@ -1,9 +1,11 @@
 import { createApp } from "./app";
 import { config } from "./config/env";
 import { closeDatabase } from "./db/client";
+import { sanitizeErrorMessage } from "./lib/errors";
 import { logger } from "./lib/logger";
 import { distributedRateLimiter } from "./security/rate-limiter";
 import { wsHub } from "./websocket/hub";
+import { wsTicketStore } from "./websocket/tickets";
 import { startNotificationWorker } from "./workers/notification-worker";
 
 const app = createApp();
@@ -16,13 +18,15 @@ async function connectRedisOnce(redisUrl: string): Promise<boolean> {
   try {
     await distributedRateLimiter.connect(redisUrl);
     await wsHub.attachRedis(redisUrl);
+    await wsTicketStore.connect(redisUrl);
     logger.info("Redis multi-instance adapters connected");
     return true;
   } catch (err: unknown) {
+    await wsTicketStore.close().catch(() => {});
     await wsHub.detachRedis().catch(() => {});
     await distributedRateLimiter.close().catch(() => {});
     logger.warn("Redis connection attempt failed", {
-      error: err instanceof Error ? err.message : String(err),
+      error: sanitizeErrorMessage(err),
     });
     return false;
   } finally {
@@ -58,7 +62,7 @@ if (config.redisUrl) {
   }
 } else if (config.isProduction) {
   logger.error(
-    "Production API started without REDIS_URL; running in single-instance in-memory mode"
+    "Production API started without REDIS_URL; running in single-instance in-memory mode. Set REDIS_URL and REQUIRE_REDIS=true for multi-instance production."
   );
 }
 
@@ -69,6 +73,7 @@ app.listen({ port: config.apiPort, hostname: "0.0.0.0" }, () => {
     port: config.apiPort,
     nodeEnv: config.nodeEnv,
     redisEnabled: Boolean(config.redisUrl),
+    redisRequired: config.requireRedis,
     ...(config.enableOpenapi
       ? { openapi: `http://localhost:${config.apiPort}/openapi` }
       : {}),
@@ -85,6 +90,7 @@ async function shutdown(signal: string): Promise<void> {
     redisReconnectTimer = null;
   }
   stopWorker();
+  await wsTicketStore.close();
   await wsHub.detachRedis();
   await distributedRateLimiter.close();
   await app.stop();

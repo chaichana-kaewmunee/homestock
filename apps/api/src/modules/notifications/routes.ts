@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { paginationQuerySchema, uuidSchema } from "@homestock/shared";
 import { db } from "../../db/client";
 import { notificationJobs } from "../../db/schema/index";
-import { AppError } from "../../lib/errors";
+import { AppError, classifyWorkerError } from "../../lib/errors";
 import { ok, okPaged } from "../../lib/response";
 import { requireAuth } from "../../middleware/auth";
 import { authorizationService } from "../../security/authorization";
@@ -116,6 +116,7 @@ export const notificationRoutes = new Elysia({
       failed,
       recentFailures: recentFailures.map((f) => ({
         ...f,
+        lastError: classifyWorkerError(f.lastError),
         updatedAt: f.updatedAt.toISOString(),
       })),
     });

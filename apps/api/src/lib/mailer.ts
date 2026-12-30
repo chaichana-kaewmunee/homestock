@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { config } from "../config/env";
+import { sanitizeErrorMessage } from "./errors";
 import { logger } from "./logger";
 
 export interface EmailMessage {
@@ -76,7 +77,7 @@ export async function sendViaResend(
   } catch (err: unknown) {
     logger.warn("Resend API delivery failed", {
       subject: message.subject,
-      error: err instanceof Error ? err.message : String(err),
+      error: sanitizeErrorMessage(err),
     });
     return { delivered: false };
   }
@@ -133,7 +134,7 @@ async function sendViaWebhook(message: EmailMessage): Promise<{ delivered: boole
   } catch (err: unknown) {
     logger.warn("Mail webhook delivery failed", {
       subject: message.subject,
-      error: err instanceof Error ? err.message : String(err),
+      error: sanitizeErrorMessage(err),
     });
     return { delivered: false };
   }
@@ -147,6 +148,10 @@ async function deliverEmail(message: EmailMessage): Promise<{ delivered: boolean
     });
   }
   return sendViaWebhook(message);
+}
+
+export function hasConfiguredMailProvider(): boolean {
+  return Boolean(config.resendApiKey || config.mailWebhookUrl);
 }
 
 export const mailer: Mailer = {

@@ -151,6 +151,33 @@ function loadConfig(): AppConfig {
     corsOrigins.push(raw.WEB_ORIGIN);
   }
 
+  // SA-07: Enforce strict HTTPS exact origins (no wildcard, null, or trailing slash) in production
+  if (isProduction) {
+    for (const origin of corsOrigins) {
+      if (origin === "*" || origin.toLowerCase() === "null") {
+        throw new Error(
+          `Insecure CORS origin "${origin}" is not allowed in production`
+        );
+      }
+      let parsedOrigin: URL;
+      try {
+        parsedOrigin = new URL(origin);
+      } catch {
+        throw new Error(`Invalid CORS origin URL "${origin}" in production`);
+      }
+      if (parsedOrigin.protocol !== "https:") {
+        throw new Error(
+          `CORS origin "${origin}" must use https:// in production`
+        );
+      }
+      if (parsedOrigin.origin !== origin) {
+        throw new Error(
+          `CORS origin "${origin}" must be an exact origin without path or trailing slash`
+        );
+      }
+    }
+  }
+
   const platformPort =
     process.env.PORT !== undefined && process.env.PORT.trim() !== ""
       ? Number(process.env.PORT)

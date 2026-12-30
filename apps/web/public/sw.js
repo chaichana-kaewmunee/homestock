@@ -27,8 +27,28 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "CLEAR_API_CACHE") {
+  if (!event.data) return;
+  if (event.data.type === "CLEAR_API_CACHE") {
     event.waitUntil(caches.delete(OFFLINE_API_CACHE));
+    return;
+  }
+  // SA-15: Remove cached inventory/shopping-list entries for a specific household
+  // when the user leaves or is removed from that household while staying logged in.
+  if (
+    event.data.type === "CLEAR_HOUSEHOLD_API_CACHE" &&
+    typeof event.data.householdId === "string"
+  ) {
+    const prefix = `/api/v1/households/${event.data.householdId}/`;
+    event.waitUntil(
+      caches.open(OFFLINE_API_CACHE).then(async (cache) => {
+        const requests = await cache.keys();
+        await Promise.all(
+          requests
+            .filter((req) => new URL(req.url).pathname.startsWith(prefix))
+            .map((req) => cache.delete(req))
+        );
+      })
+    );
   }
 });
 

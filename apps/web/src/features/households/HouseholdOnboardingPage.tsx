@@ -4,6 +4,7 @@ import type { HouseholdDTO } from "@homestock/shared";
 import { Alert, Button, Card, Input, PageHeader } from "../../components/ui/index";
 import { apiRequest, ApiClientError } from "../../lib/api";
 import { useApp } from "../../lib/context";
+import { EmailVerificationBanner } from "../auth/AuthPages";
 
 export function HouseholdOnboardingPage() {
   const { households, selectHousehold, refreshHouseholds } = useApp();
@@ -71,6 +72,7 @@ export function HouseholdOnboardingPage() {
         title="Households"
         subtitle="Select an existing household, create a new one, or join with an invitation."
       />
+      <EmailVerificationBanner />
       {message && <Alert variant={message.variant} message={message.text} />}
 
       {households.length > 0 && (

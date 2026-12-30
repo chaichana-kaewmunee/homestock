@@ -399,6 +399,71 @@ export function ResetPasswordPage() {
   );
 }
 
+export function EmailVerificationBanner() {
+  const { user } = useApp();
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState<{
+    variant: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  if (!user || user.emailVerifiedAt) return null;
+
+  const handleResend = async () => {
+    if (sending) return;
+    setSending(true);
+    setStatus(null);
+    try {
+      const res = await apiRequest<{ requested: boolean; message: string }>(
+        "/api/auth/verify-email/request",
+        { method: "POST" }
+      );
+      setStatus({ variant: "success", text: res.data.message });
+    } catch (err) {
+      setStatus({
+        variant: "error",
+        text:
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to send verification email.",
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Card className="p-4 border-amber-200 bg-amber-50/70 space-y-2">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-amber-900">
+            Email not verified
+          </p>
+          <p className="text-xs text-amber-800">
+            Verify {user.email} before accepting household invitations.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={sending}
+          onClick={() => void handleResend()}
+        >
+          {sending ? "Sending..." : "Resend verification email"}
+        </Button>
+      </div>
+      {status && (
+        <Alert
+          variant={status.variant}
+          message={status.text}
+          onDismiss={() => setStatus(null)}
+        />
+      )}
+    </Card>
+  );
+}
+
 export function ProfilePage() {
   const { user, setUser } = useApp();
   const navigate = useNavigate();
@@ -486,6 +551,7 @@ export function ProfilePage() {
   return (
     <div className="max-w-2xl space-y-6">
       <PageHeader title="User profile" subtitle={user?.email} />
+      <EmailVerificationBanner />
       {message && (
         <Alert
           variant={message.variant}

@@ -77,7 +77,8 @@ describe("OWASP A01 — Complete Permission Matrix", () => {
       ["admin", "owner", "admin", false],
       ["admin", "member", "owner", false],
       ["admin", "member", "admin", true],
-      ["admin", "admin", "member", true],
+      ["admin", "admin", "member", false],
+      ["admin", "admin", undefined, false],
       ["owner", "admin", "owner", true],
       ["owner", "owner", "admin", true],
     ];
@@ -88,6 +89,13 @@ describe("OWASP A01 — Complete Permission Matrix", () => {
         expect(() => assertCanManageTargetMember(actor, target, nextRole)).toThrow();
       }
     }
+  });
+
+  it("SA-19: masks peer email addresses for member viewers", async () => {
+    const { maskEmail } = await import("../../src/modules/households/service");
+    expect(maskEmail("mali@example.com")).toBe("m***@example.com");
+    expect(maskEmail("a@example.com")).toBe("*@example.com");
+    expect(maskEmail("invalid")).toBe("***");
   });
 });
 
@@ -355,6 +363,8 @@ describe("WebSocket Connection Limit & Isolation", () => {
           DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
           SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
           COOKIE_SECURE: "true",
+          WEB_ORIGIN: "https://homestock-web.vercel.app",
+          CORS_ORIGINS: "https://homestock-web.vercel.app",
           ENABLE_OPENAPI: "false",
         },
       }
@@ -630,5 +640,206 @@ describe("WebSocket Connection Limit & Isolation", () => {
       }
     );
     expect(errResult).toEqual({ delivered: false });
+  });
+
+  it("SA-01: migrate.ts uses advisory lock and /ready checks schema readiness", async () => {
+    const migrateText = await Bun.file(
+      `${import.meta.dir}/../../src/db/migrate.ts`
+    ).text();
+    expect(migrateText).toContain("pg_advisory_lock");
+    expect(migrateText).toContain("pg_advisory_unlock");
+
+    const clientText = await Bun.file(
+      `${import.meta.dir}/../../src/db/client.ts`
+    ).text();
+    expect(clientText).toContain("checkSchemaReadiness");
+    expect(clientText).toContain("email_verification_tokens");
+    expect(clientText).toContain("email_verified_at");
+
+    const appText = await Bun.file(
+      `${import.meta.dir}/../../src/app.ts`
+    ).text();
+    expect(appText).toContain("checkSchemaReadiness()");
+  });
+
+  it("SA-02: seed guard fails closed for production/staging/unset/remote DB and eliminates hardcoded passwords", async () => {
+    const { assertSafeSeedEnvironment, resolveSeedPassword } = await import(
+      "../../src/db/seeds/guard"
+    );
+    expect(() => assertSafeSeedEnvironment({ NODE_ENV: "" })).toThrow();
+    expect(() => assertSafeSeedEnvironment({ NODE_ENV: "production" })).toThrow();
+    expect(() => assertSafeSeedEnvironment({ NODE_ENV: "PRODUCTION" })).toThrow();
+    expect(() => assertSafeSeedEnvironment({ NODE_ENV: "staging" })).toThrow();
+    expect(() =>
+      assertSafeSeedEnvironment({
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://u:p@db.prod.example.com:5432/homestock",
+      })
+    ).toThrow();
+    expect(() =>
+      assertSafeSeedEnvironment({
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://u:p@localhost:5432/homestock",
+      })
+    ).not.toThrow();
+
+    expect(() =>
+      resolveSeedPassword({ SEED_DEMO_PASSWORD: "weak" })
+    ).toThrow();
+    const generated = resolveSeedPassword({});
+    expect(generated.source).toBe("generated");
+    expect(generated.password.length).toBeGreaterThanOrEqual(16);
+
+    const seedText = await Bun.file(
+      `${import.meta.dir}/../../src/db/seeds/seed.ts`
+    ).text();
+    const seedRichText = await Bun.file(
+      `${import.meta.dir}/../../src/db/seeds/seed-rich.ts`
+    ).text();
+    expect(seedText).toContain("assertSafeSeedEnvironment");
+    expect(seedRichText).toContain("assertSafeSeedEnvironment");
+    expect(seedText).not.toContain("Demo1234!");
+    expect(seedRichText).not.toContain("Demo1234!");
+
+    const dockerignore = await Bun.file(
+      `${import.meta.dir}/../../../../.dockerignore`
+    ).text();
+    expect(dockerignore).toContain("apps/api/src/db/seeds");
+  });
+
+  it("SA-03: sanitizeErrorMessage redacts Drizzle params, URI credentials, tokens; classifyWorkerError hides internals", async () => {
+    const { classifyWorkerError, sanitizeErrorMessage } = await import(
+      "../../src/lib/errors"
+    );
+    const leaked = new Error(
+      "Failed query: select * from users where email = $1\nparams: secret@example.com,re_abcdefgh12345"
+    );
+    const sanitized = sanitizeErrorMessage(leaked);
+    expect(sanitized).not.toContain("secret@example.com");
+    expect(sanitized).toContain("params: [REDACTED]");
+
+    const uriErr = sanitizeErrorMessage(
+      new Error("connect failed: postgresql://admin:SuperSecretPass@db:5432/app")
+    );
+    expect(uriErr).not.toContain("SuperSecretPass");
+    expect(uriErr).toContain("[REDACTED]@");
+
+    const keyErr = sanitizeErrorMessage(
+      new Error("Authorization: Bearer abc.def.ghi key=re_1234567890abcdef")
+    );
+    expect(keyErr).not.toContain("abc.def.ghi");
+    expect(keyErr).not.toContain("re_1234567890abcdef");
+
+    expect(classifyWorkerError("Failed query: select * from notifications")).toBe(
+      "delivery_failed"
+    );
+    expect(classifyWorkerError("Redis ECONNREFUSED 10.0.0.2")).toBe(
+      "transient_connection_error"
+    );
+    expect(classifyWorkerError("Request abort timeout")).toBe("delivery_timeout");
+  });
+
+  it("SA-05: wsTicketStore issues single-use opaque tickets that expire and cannot be replayed", async () => {
+    const { WsTicketStore } = await import("../../src/websocket/tickets");
+    const store = new WsTicketStore();
+    const { ticket, expiresInSeconds } = await store.issue({
+      userId: "u-1",
+      sessionId: "s-1",
+    });
+    expect(expiresInSeconds).toBe(30);
+    expect(ticket.length).toBeGreaterThanOrEqual(40);
+
+    // First consume succeeds
+    expect(await store.consume(ticket)).toEqual({
+      userId: "u-1",
+      sessionId: "s-1",
+    });
+    // Replay fails
+    expect(await store.consume(ticket)).toBeNull();
+
+    // Expired ticket fails
+    const exp = await store.issue({ userId: "u-2", sessionId: "s-2" }, -1);
+    expect(await store.consume(exp.ticket)).toBeNull();
+  });
+
+  it("SA-06 & SA-14: /api/* sets Cache-Control: no-store, validates X-Request-Id, and propagates across /api/v1/*", async () => {
+    const { resolveRequestId } = await import("../../src/app");
+    expect(resolveRequestId("valid-req_id.123")).toBe("valid-req_id.123");
+    expect(resolveRequestId("bad id with spaces\n")).not.toContain("bad id");
+    expect(resolveRequestId("a".repeat(200)).length).toBeLessThanOrEqual(64);
+
+    const app = createApp();
+    const res = await app.handle(
+      new Request("http://localhost:3001/api/v1/auth/me", {
+        headers: { "X-Request-Id": "trace-sa14-01" },
+      })
+    );
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("vary")).toContain("Cookie");
+    expect(res.headers.get("x-request-id")).toBe("trace-sa14-01");
+  });
+
+  it("SA-07: production config rejects wildcard, null, http://, and trailing-slash CORS_ORIGINS", () => {
+    const badOrigins = [
+      "*",
+      "null",
+      "http://homestock-web.vercel.app",
+      "https://homestock-web.vercel.app/",
+    ];
+    for (const origin of badOrigins) {
+      const proc = Bun.spawnSync(
+        ["bun", "-e", "import './src/config/env.ts'"],
+        {
+          cwd: `${import.meta.dir}/../..`,
+          env: {
+            ...process.env,
+            NODE_ENV: "production",
+            DATABASE_URL: "postgresql://app_user:strong_prod_secret@db:5432/homestock",
+            SESSION_SECRET: "a-very-strong-production-secret-minimum-32-chars",
+            COOKIE_SECURE: "true",
+            WEB_ORIGIN: "https://homestock-web.vercel.app",
+            CORS_ORIGINS: origin,
+          },
+        }
+      );
+      expect(proc.exitCode).not.toBe(0);
+    }
+  });
+
+  it("SA-08, SA-10, SA-11, SA-12, SA-13, SA-16 & SA-20: transactional seed, WS limits, snapshot chain, backup tables, canonical JSON", async () => {
+    const seedRichText = await Bun.file(
+      `${import.meta.dir}/../../src/db/seeds/seed-rich.ts`
+    ).text();
+    expect(seedRichText).toContain("Refusing --reset");
+    expect(seedRichText).toContain("buildNotificationIdempotencyKey");
+    expect(seedRichText).toContain("getLocalDateString");
+
+    const wsRoutesText = await Bun.file(
+      `${import.meta.dir}/../../src/websocket/routes.ts`
+    ).text();
+    expect(wsRoutesText).toContain("maxPayloadLength: MAX_WS_MESSAGE_BYTES");
+    expect(wsRoutesText).toContain("WS_MESSAGES_PER_10S");
+    expect(wsRoutesText).toContain("MAX_SUBSCRIPTIONS_PER_SOCKET");
+
+    const inviteService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/invitations/service.ts`
+    ).text();
+    expect(inviteService).toContain("!config.isProduction || !hasConfiguredMailProvider()");
+
+    const verifyBackupText = await Bun.file(
+      `${import.meta.dir}/../../../../infrastructure/scripts/verify-backup-restore.sh`
+    ).text();
+    expect(verifyBackupText).toContain("email_verification_tokens");
+
+    const mig0008 = await Bun.file(
+      `${import.meta.dir}/../../src/db/migrations/0008_email_lower_unique.sql`
+    ).text();
+    expect(mig0008).toContain("users_email_lower_unique");
+    expect(mig0008).toContain("users_email_normalized_chk");
+
+    const { canonicalJsonStringify } = await import("../../src/lib/idempotency");
+    expect(canonicalJsonStringify({ b: 2, a: { d: 4, c: 3 } })).toBe(
+      canonicalJsonStringify({ a: { c: 3, d: 4 }, b: 2 })
+    );
   });
 });

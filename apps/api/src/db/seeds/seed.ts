@@ -1,5 +1,6 @@
 import { eq, and } from "drizzle-orm";
 import { closeDatabase, db } from "../client";
+import { assertSafeSeedEnvironment, resolveSeedPassword } from "./guard";
 import {
   categories,
   householdMembers,
@@ -11,6 +12,7 @@ import {
 } from "../schema/index";
 
 async function seed(): Promise<void> {
+  assertSafeSeedEnvironment();
   const demoEmail = "demo@homestock.local";
   const existingUsers = await db
     .select()
@@ -22,9 +24,13 @@ async function seed(): Promise<void> {
   if (existingUsers[0]) {
     userId = existingUsers[0].id;
   } else {
-    const passwordHash = await Bun.password.hash("Demo1234!", {
+    const { password, source } = resolveSeedPassword();
+    const passwordHash = await Bun.password.hash(password, {
       algorithm: "argon2id",
     });
+    console.log(
+      `Created demo user password from ${source === "env" ? "SEED_DEMO_PASSWORD" : "ephemeral CSPRNG value (not logged)"}.`
+    );
     const [created] = await db
       .insert(users)
       .values({
@@ -152,7 +158,7 @@ async function seed(): Promise<void> {
     });
   });
 
-  console.log("Seed completed successfully. Demo login: demo@homestock.local / Demo1234!");
+  console.log("Seed completed successfully for demo@homestock.local (password not logged).");
 }
 
 seed()

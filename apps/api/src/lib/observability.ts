@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { config } from "../config/env";
+import { sanitizeErrorMessage } from "./errors";
 import { logger } from "./logger";
 
 export interface ErrorReportEvent {
@@ -30,7 +31,7 @@ export async function reportError(event: ErrorReportEvent): Promise<boolean> {
     environment: config.nodeEnv,
     timestamp: new Date().toISOString(),
     source: event.source,
-    message: event.message.slice(0, 1000),
+    message: sanitizeErrorMessage(event.message, 1000),
     ...(event.requestId ? { requestId: event.requestId } : {}),
     ...(event.method ? { method: event.method } : {}),
     ...(event.path ? { path: event.path } : {}),
@@ -71,7 +72,7 @@ export async function reportError(event: ErrorReportEvent): Promise<boolean> {
   } catch (err: unknown) {
     logger.warn("Error reporting webhook delivery failed", {
       source: event.source,
-      error: err instanceof Error ? err.message : String(err),
+      error: sanitizeErrorMessage(err),
     });
     return false;
   }

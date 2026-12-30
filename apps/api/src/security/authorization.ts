@@ -91,6 +91,9 @@ export function assertCanManageTargetMember(
     if (targetRole === "owner") {
       throw AppError.forbidden("Admins cannot modify or remove an owner");
     }
+    if (targetRole === "admin") {
+      throw AppError.forbidden("Admins cannot modify or remove another admin");
+    }
     if (newRole === "owner") {
       throw AppError.forbidden("Admins cannot promote a member to owner");
     }

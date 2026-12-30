@@ -50,6 +50,29 @@ function clearOfflineAuthState(): void {
   }
 }
 
+function clearHouseholdOfflineCache(householdId: string): void {
+  if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({
+      type: "CLEAR_HOUSEHOLD_API_CACHE",
+      householdId,
+    });
+  }
+  if (typeof caches !== "undefined" && typeof caches.open === "function") {
+    const prefix = `/api/v1/households/${householdId}/`;
+    void caches
+      .open(OFFLINE_API_CACHE)
+      .then(async (cache) => {
+        const keys = await cache.keys();
+        await Promise.all(
+          keys
+            .filter((req) => new URL(req.url).pathname.startsWith(prefix))
+            .map((req) => cache.delete(req))
+        );
+      })
+      .catch(() => {});
+  }
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserDTO | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -82,8 +105,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const prevHouseholdIdsRef = useRef<string[]>([]);
+
   const refreshHouseholds = useCallback(async (): Promise<HouseholdDTO[]> => {
     const res = await apiRequest<HouseholdDTO[]>("/api/households");
+    // SA-15: Purge offline CacheStorage entries for any household the user lost access to
+    const nextIds = new Set(res.data.map((h) => h.id));
+    for (const prevId of prevHouseholdIdsRef.current) {
+      if (!nextIds.has(prevId)) {
+        clearHouseholdOfflineCache(prevId);
+      }
+    }
+    prevHouseholdIdsRef.current = res.data.map((h) => h.id);
     setHouseholds(res.data);
     setActiveHouseholdId((prev) => {
       if (prev && res.data.some((h) => h.id === prev)) return prev;
@@ -148,7 +181,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
 
-    const connect = () => {
+    const connect = async () => {
       if (cancelled) return;
       setWsStatus("connecting");
       const customWsUrl =
@@ -156,9 +189,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ? String(import.meta.env.VITE_WS_URL).trim()
           : "";
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(
-        customWsUrl || `${protocol}//${window.location.host}/ws`
-      );
+      const targetUrl = customWsUrl || `${protocol}//${window.location.host}/ws`;
+
+      // SA-05: For cross-origin WS URLs (e.g., Vercel -> Railway), obtain a short-lived
+      // single-use ticket via same-origin API so cookies never need broad Domain scope.
+      let authTicket: string | null = null;
+      if (customWsUrl) {
+        try {
+          const ticketRes = await apiRequest<{ ticket: string }>(
+            "/api/auth/ws-ticket",
+            { method: "POST" }
+          );
+          authTicket = ticketRes.data.ticket;
+        } catch {
+          if (!cancelled) setWsStatus("disconnected");
+          return;
+        }
+        if (cancelled) return;
+      }
+
+      const ws = new WebSocket(targetUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -166,6 +216,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         reconnectAttemptRef.current = 0;
         ws4001RetriesRef.current = 0;
         setWsStatus("connected");
+        if (authTicket) {
+          // Wait for connection.ready before sending subscribe so async auth cannot race
+          ws.send(JSON.stringify({ action: "auth", ticket: authTicket }));
+          return;
+        }
         ws.send(
           JSON.stringify({
             action: "subscribe",
@@ -178,6 +233,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           const parsed = JSON.parse(String(event.data)) as WsEventEnvelope;
           if (parsed?.event) {
+            if (authTicket && parsed.event === "connection.ready") {
+              ws.send(
+                JSON.stringify({
+                  action: "subscribe",
+                  householdId: activeHouseholdId,
+                })
+              );
+            }
             setLastWsEvent(parsed);
             if (parsed.event === "household.member.updated") {
               void refreshHouseholds().catch(() => {
@@ -227,7 +290,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       };
     };
 
-    connect();
+    void connect();
 
     return () => {
       cancelled = true;

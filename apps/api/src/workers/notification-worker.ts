@@ -8,6 +8,7 @@ import {
 } from "@homestock/shared";
 import { config } from "../config/env";
 import { db, sqlClient } from "../db/client";
+import { sanitizeErrorMessage } from "../lib/errors";
 import {
   emailVerificationTokens,
   householdMembers,
@@ -373,7 +374,7 @@ export async function processPendingNotificationJobs(batchSize = 25): Promise<nu
 
       completed += 1;
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message.slice(0, 500) : "Unknown error";
+      const message = sanitizeErrorMessage(err, 500);
       const exhausted = job.attempts >= job.maxAttempts;
       const backoffMs = Math.min(60_000 * 2 ** job.attempts, 3_600_000);
       await db
@@ -542,7 +543,7 @@ export function startNotificationWorker(): () => void {
     try {
       await runNotificationTick();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = sanitizeErrorMessage(err, 500);
       logger.error("Notification worker tick failed", {
         error: message,
       });

@@ -3,7 +3,8 @@ import type { InvitationDTO } from "@homestock/shared";
 import { db } from "../../db/client";
 import { householdMembers, invitations, users } from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
-import { mailer } from "../../lib/mailer";
+import { config } from "../../config/env";
+import { hasConfiguredMailProvider, mailer } from "../../lib/mailer";
 import { authorizationService } from "../../security/authorization";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
 import { distributedRateLimiter } from "../../security/rate-limiter";
@@ -67,7 +68,7 @@ export const invitationService = {
     actorUserId: string,
     input: { invitedEmail: string; role: "admin" | "member"; expiresInDays: number },
     meta: RequestMeta
-  ): Promise<{ invitation: InvitationDTO; inviteToken: string }> {
+  ): Promise<{ invitation: InvitationDTO; inviteToken?: string }> {
     await authorizationService.requirePermission(
       householdId,
       actorUserId,
@@ -163,9 +164,12 @@ export const invitationService = {
       expiresAt,
     });
 
+    // SA-11: Omit plaintext invite token from production API responses when outbound
+    // email delivery is configured so tokens are not unnecessarily exposed to browsers/logs.
+    const exposeToken = !config.isProduction || !hasConfiguredMailProvider();
     return {
       invitation: toInvitationDTO(created),
-      inviteToken: rawToken,
+      ...(exposeToken ? { inviteToken: rawToken } : {}),
     };
   },
 

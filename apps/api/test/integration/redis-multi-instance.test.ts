@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { RedisClient } from "bun";
 import { DistributedRateLimiter } from "../../src/security/rate-limiter";
 import { HouseholdWsHub } from "../../src/websocket/hub";
+import { WsTicketStore } from "../../src/websocket/tickets";
 
 const REDIS_URL = process.env.REDIS_URL ?? "redis://localhost:56379";
 
@@ -25,15 +26,21 @@ describe.skipIf(!redisAvailable)("Redis Multi-Instance Scaling", () => {
   const rlB = new DistributedRateLimiter(sharedPrefix);
   const hubA = new HouseholdWsHub();
   const hubB = new HouseholdWsHub();
+  const ticketA = new WsTicketStore();
+  const ticketB = new WsTicketStore();
 
   beforeAll(async () => {
     await rlA.connect(REDIS_URL);
     await rlB.connect(REDIS_URL);
     await hubA.attachRedis(REDIS_URL);
     await hubB.attachRedis(REDIS_URL);
+    await ticketA.connect(REDIS_URL);
+    await ticketB.connect(REDIS_URL);
   });
 
   afterAll(async () => {
+    await ticketA.close();
+    await ticketB.close();
     await hubA.detachRedis();
     await hubB.detachRedis();
     await rlA.close();
@@ -206,5 +213,27 @@ describe.skipIf(!redisAvailable)("Redis Multi-Instance Scaling", () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     expect(hubB.getSubscriberCount("hh-deleted")).toBe(0);
+  });
+
+  it("SA-05: consumes single-use WS auth ticket atomically across 2 instances (GETDEL prevents replay)", async () => {
+    const { ticket } = await ticketA.issue({
+      userId: "ws-user-1",
+      sessionId: "ws-sess-1",
+    });
+
+    const [resA, resB] = await Promise.all([
+      ticketA.consume(ticket),
+      ticketB.consume(ticket),
+    ]);
+    const succeeded = [resA, resB].filter((r) => r !== null);
+    expect(succeeded.length).toBe(1);
+    expect(succeeded[0]).toEqual({
+      userId: "ws-user-1",
+      sessionId: "ws-sess-1",
+    });
+
+    // Replay on either instance returns null
+    expect(await ticketA.consume(ticket)).toBeNull();
+    expect(await ticketB.consume(ticket)).toBeNull();
   });
 });

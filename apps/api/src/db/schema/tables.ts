@@ -13,6 +13,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -66,6 +67,11 @@ export const users = pgTable(
   },
   (table) => [
     unique("users_email_unique").on(table.email),
+    uniqueIndex("users_email_lower_unique").on(sql`lower(${table.email})`),
+    check(
+      "users_email_normalized_chk",
+      sql`${table.email} = lower(btrim(${table.email}))`
+    ),
     index("users_email_idx").on(table.email),
   ]
 );

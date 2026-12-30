@@ -3,13 +3,26 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
+  EmailVerificationBanner,
   ForgotPasswordPage,
   LoginPage,
   ProfilePage,
   RegisterPage,
   ResetPasswordPage,
 } from "../features/auth/AuthPages";
-import { AppProvider } from "../lib/context";
+import { AppProvider, useApp } from "../lib/context";
+
+function RefreshTrigger() {
+  const { households, refreshHouseholds } = useApp();
+  return (
+    <div>
+      <span data-testid="count">{households.length}</span>
+      <button type="button" onClick={() => void refreshHouseholds()}>
+        Refresh
+      </button>
+    </div>
+  );
+}
 
 describe("Authentication Pages — Behavior", () => {
   beforeEach(() => {
@@ -381,6 +394,189 @@ describe("Authentication Pages — Behavior", () => {
       Object.defineProperty(globalThis, "caches", {
         configurable: true,
         value: originalCaches,
+      });
+    }
+  });
+
+  it("SA-09: EmailVerificationBanner renders for unverified user and calls POST /api/v1/auth/verify-email/request", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("/api/v1/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "u-unver",
+                name: "Unverified",
+                email: "unver@example.com",
+                isActive: true,
+                emailVerifiedAt: null,
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/households")) {
+        return new Response(JSON.stringify({ success: true, data: [] }), { status: 200 });
+      }
+      if (url.includes("/api/v1/auth/verify-email/request") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              requested: true,
+              message: "If your email is not yet verified, a verification link has been sent.",
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <AppProvider>
+          <EmailVerificationBanner />
+        </AppProvider>
+      </MemoryRouter>
+    );
+
+    const resendBtn = await screen.findByRole("button", {
+      name: "Resend verification email",
+    });
+    await user.click(resendBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("verification link has been sent");
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/auth/verify-email/request"),
+      expect.objectContaining({ method: "POST" })
+    );
+
+    // 429 rate-limit error state is surfaced cleanly
+    fetchMock.mockImplementationOnce(async () =>
+      new Response(
+        JSON.stringify({
+          success: false,
+          error: {
+            code: "RATE_LIMIT_EXCEEDED",
+            message: "Too many requests, please try again later",
+            details: [],
+          },
+        }),
+        { status: 429 }
+      )
+    );
+    await user.click(resendBtn);
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Too many requests");
+    });
+  });
+
+  it("SA-15: clears targeted SW household cache when refreshHouseholds removes a household", async () => {
+    const postMessageMock = vi.fn();
+    const originalSW = navigator.serviceWorker;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { controller: { postMessage: postMessageMock } },
+    });
+
+    let call = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/auth/me")) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              user: {
+                id: "u1",
+                name: "User",
+                email: "u@example.com",
+                isActive: true,
+                emailVerifiedAt: new Date().toISOString(),
+                createdAt: new Date().toISOString(),
+              },
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/v1/households")) {
+        call += 1;
+        const rows =
+          call === 1
+            ? [
+                {
+                  id: "hh-keep",
+                  name: "Keep",
+                  timezone: "UTC",
+                  expiringSoonDays: 7,
+                  role: "owner",
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+                {
+                  id: "hh-removed",
+                  name: "Removed",
+                  timezone: "UTC",
+                  expiringSoonDays: 7,
+                  role: "member",
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ]
+            : [
+                {
+                  id: "hh-keep",
+                  name: "Keep",
+                  timezone: "UTC",
+                  expiringSoonDays: 7,
+                  role: "owner",
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString(),
+                },
+              ];
+        return new Response(JSON.stringify({ success: true, data: rows }), {
+          status: 200,
+        });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    try {
+      const user = userEvent.setup();
+      render(
+        <MemoryRouter>
+          <AppProvider>
+            <RefreshTrigger />
+          </AppProvider>
+        </MemoryRouter>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("count")).toHaveTextContent("2");
+      });
+
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("count")).toHaveTextContent("1");
+      });
+      expect(postMessageMock).toHaveBeenCalledWith({
+        type: "CLEAR_HOUSEHOLD_API_CACHE",
+        householdId: "hh-removed",
+      });
+    } finally {
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: originalSW,
       });
     }
   });

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { RedisClient } from "bun";
 import type { WsEventEnvelope, WsEventType } from "@homestock/shared";
 import { MAX_WS_CONNECTIONS_PER_USER } from "@homestock/shared";
+import { sanitizeErrorMessage } from "../lib/errors";
 import { logger } from "../lib/logger";
 
 export interface WsClientHandle {
@@ -71,7 +72,7 @@ export class HouseholdWsHub {
           this.deliverLocal(parsed.householdId, parsed.serialized, parsed.targetUserId);
         } catch (err: unknown) {
           logger.warn("Failed to process Redis WS event message", {
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessage(err),
           });
         }
       });
@@ -98,7 +99,7 @@ export class HouseholdWsHub {
           }
         } catch (err: unknown) {
           logger.warn("Failed to process Redis WS control message", {
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessage(err),
           });
         }
       });
@@ -316,7 +317,7 @@ export class HouseholdWsHub {
       .publish(WS_CONTROL_CHANNEL, JSON.stringify(msg))
       .catch((err: unknown) => {
         logger.warn("Failed to publish Redis WS control message", {
-          error: err instanceof Error ? err.message : String(err),
+          error: sanitizeErrorMessage(err),
         });
       });
   }
@@ -347,7 +348,7 @@ export class HouseholdWsHub {
         .publish(WS_EVENTS_CHANNEL, JSON.stringify(message))
         .catch((err: unknown) => {
           logger.warn("Failed to publish Redis WS event", {
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessage(err),
           });
         });
     }
@@ -383,7 +384,7 @@ export class HouseholdWsHub {
         .publish(WS_EVENTS_CHANNEL, JSON.stringify(message))
         .catch((err: unknown) => {
           logger.warn("Failed to publish targeted Redis WS event", {
-            error: err instanceof Error ? err.message : String(err),
+            error: sanitizeErrorMessage(err),
           });
         });
     }
