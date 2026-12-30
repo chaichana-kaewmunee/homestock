@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createApp } from "../../src/app";
 import { checkDatabaseHealth, db } from "../../src/db/client";
-import { households, users } from "../../src/db/schema/index";
+import { households, notifications, users } from "../../src/db/schema/index";
 import { reportError } from "../../src/lib/observability";
 import { authService } from "../../src/modules/auth/service";
 import { distributedRateLimiter } from "../../src/security/rate-limiter";
@@ -728,5 +728,283 @@ describe.skipIf(!dbAvailable)("API Multi-Tenant Isolation & Auth Injection", () 
       unverifiedCookie
     );
     expect(accepted.status).toBe(200);
+  });
+
+  it("BOLA/IDOR matrix: blocks cross-tenant ID swaps, nested foreign refs, member-existence oracle, post-removal idempotency replay, mass assignment, and enforces SA-19 1B/2B", async () => {
+    const send = async (
+      method: string,
+      path: string,
+      cookie: string,
+      body?: unknown,
+      extraHeaders?: Record<string, string>
+    ) => {
+      const res = await app.handle(
+        new Request(`http://localhost:3001${path}`, {
+          method,
+          headers: {
+            "X-Requested-With": "XMLHttpRequest",
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+            Cookie: cookie,
+            ...extraHeaders,
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        })
+      );
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // CSV or empty body
+      }
+      return { status: res.status, body: json, text, headers: res.headers };
+    };
+
+    const tempEmails: string[] = [];
+    const tempHouseholds: string[] = [];
+    try {
+      const makeVerifiedUser = async (tag: string) => {
+        const email = `bola-${tag}-${suffix}@test.local`;
+        tempEmails.push(email);
+        const reg = await jsonPost("/api/v1/auth/register", {
+          name: `Bola ${tag}`,
+          email,
+          password: "Password123!",
+        });
+        expect(reg.status).toBe(201);
+        const id = (reg.body.data as { user: { id: string } }).user.id;
+        const issued = await authService.requestEmailVerification(id, {
+          ipAddress: "127.0.0.1",
+          userAgent: "bun-test",
+        });
+        const vr = await jsonPost(
+          "/api/v1/auth/verify-email",
+          { token: issued.verifyToken },
+          reg.setCookie!
+        );
+        expect(vr.status).toBe(200);
+        return { id, email, cookie: reg.setCookie! };
+      };
+
+      const owner1 = await makeVerifiedUser("owner1");
+      const admin1 = await makeVerifiedUser("admin1");
+      const admin2 = await makeVerifiedUser("admin2");
+      const member1 = await makeVerifiedUser("member1");
+      const owner2 = await makeVerifiedUser("owner2");
+
+      const hh1Res = await send("POST", "/api/v1/households", owner1.cookie, {
+        name: `BOLA-HH1-${suffix}`,
+        timezone: "Asia/Bangkok",
+      });
+      expect(hh1Res.status).toBe(201);
+      const hh1 = (hh1Res.body.data as { id: string }).id;
+      tempHouseholds.push(hh1);
+
+      const hh2Res = await send("POST", "/api/v1/households", owner2.cookie, {
+        name: `BOLA-HH2-${suffix}`,
+        timezone: "UTC",
+      });
+      expect(hh2Res.status).toBe(201);
+      const hh2 = (hh2Res.body.data as { id: string }).id;
+      tempHouseholds.push(hh2);
+
+      const inviteAndJoin = async (
+        hhId: string,
+        ownerCookie: string,
+        target: { email: string; cookie: string },
+        role: "admin" | "member"
+      ) => {
+        const inv = await send(
+          "POST",
+          `/api/v1/households/${hhId}/invitations`,
+          ownerCookie,
+          { invitedEmail: target.email, role }
+        );
+        expect(inv.status).toBe(201);
+        const token = (inv.body.data as { inviteToken: string }).inviteToken;
+        const acc = await send("POST", "/api/v1/invitations/accept", target.cookie, {
+          token,
+        });
+        expect(acc.status).toBe(200);
+      };
+
+      await inviteAndJoin(hh1, owner1.cookie, admin1, "admin");
+      await inviteAndJoin(hh1, owner1.cookie, admin2, "admin");
+      await inviteAndJoin(hh1, owner1.cookie, member1, "member");
+
+      // Seed resources in Household 2 (victim tenant)
+      const cat2Res = await send("POST", `/api/v1/households/${hh2}/categories`, owner2.cookie, {
+        name: `SecretCat-${suffix}`,
+        color: "#ef4444",
+        icon: "lock",
+      });
+      expect(cat2Res.status).toBe(201);
+      const cat2 = (cat2Res.body.data as { id: string }).id;
+
+      const item2Res = await send("POST", `/api/v1/households/${hh2}/inventory`, owner2.cookie, {
+        name: `SecretItem-${suffix}`,
+        categoryId: cat2,
+        location: "Vault",
+        quantity: 5,
+        unit: "pcs",
+      });
+      expect(item2Res.status).toBe(201);
+      const item2 = (item2Res.body.data as { id: string }).id;
+
+      const shop2Res = await send(
+        "POST",
+        `/api/v1/households/${hh2}/shopping-list`,
+        owner2.cookie,
+        { name: `SecretShop-${suffix}`, inventoryItemId: item2, quantity: 2, unit: "pcs" }
+      );
+      expect(shop2Res.status).toBe(201);
+      const shop2 = (shop2Res.body.data as { id: string }).id;
+
+      const inv2Res = await send(
+        "POST",
+        `/api/v1/households/${hh2}/invitations`,
+        owner2.cookie,
+        { invitedEmail: `victim-${suffix}@test.local`, role: "member" }
+      );
+      expect(inv2Res.status).toBe(201);
+      const inv2 = (inv2Res.body.data as { invitation: { id: string } }).invitation.id;
+
+      const [notif2] = await db
+        .insert(notifications)
+        .values({
+          householdId: hh2,
+          inventoryItemId: item2,
+          type: "low_stock",
+          title: "Victim alert",
+          message: "Victim details",
+          idempotencyKey: `bola-notif-${suffix}`,
+        })
+        .returning({ id: notifications.id });
+      expect(notif2?.id).toBeTruthy();
+
+      // 1. Swapped object IDs under caller's own household (hh1) referencing hh2 IDs -> 404
+      expect((await send("GET", `/api/v1/households/${hh1}/inventory/${item2}`, owner1.cookie)).status).toBe(404);
+      expect((await send("PATCH", `/api/v1/households/${hh1}/inventory/${item2}`, owner1.cookie, { name: "Hijack" })).status).toBe(404);
+      expect((await send("DELETE", `/api/v1/households/${hh1}/inventory/${item2}`, owner1.cookie)).status).toBe(404);
+      expect((await send("POST", `/api/v1/households/${hh1}/inventory/${item2}/adjust`, owner1.cookie, { movementType: "increase", quantityChange: 1 })).status).toBe(404);
+      expect((await send("POST", `/api/v1/households/${hh1}/inventory/${item2}/consume`, owner1.cookie, { quantity: 1 })).status).toBe(404);
+      expect((await send("POST", `/api/v1/households/${hh1}/inventory/${item2}/restore`, owner1.cookie)).status).toBe(404);
+      expect((await send("PATCH", `/api/v1/households/${hh1}/categories/${cat2}`, owner1.cookie, { name: "Hijack" })).status).toBe(404);
+      expect((await send("DELETE", `/api/v1/households/${hh1}/categories/${cat2}`, owner1.cookie)).status).toBe(404);
+      expect((await send("PATCH", `/api/v1/households/${hh1}/shopping-list/${shop2}`, owner1.cookie, { name: "Hijack" })).status).toBe(404);
+      expect((await send("DELETE", `/api/v1/households/${hh1}/shopping-list/${shop2}`, owner1.cookie)).status).toBe(404);
+      expect((await send("DELETE", `/api/v1/households/${hh1}/invitations/${inv2}`, owner1.cookie)).status).toBe(404);
+      expect((await send("POST", `/api/v1/households/${hh1}/notifications/${notif2!.id}/read`, owner1.cookie)).status).toBe(404);
+
+      // 2. Cross-tenant nested FK references -> 400 (not accepted) and filter queries return empty
+      const crossCatCreate = await send("POST", `/api/v1/households/${hh1}/inventory`, owner1.cookie, {
+        name: "CrossCatItem",
+        categoryId: cat2,
+        location: "Pantry",
+        quantity: 1,
+        unit: "pcs",
+      });
+      expect(crossCatCreate.status).toBe(400);
+
+      const crossShopCreate = await send("POST", `/api/v1/households/${hh1}/shopping-list`, owner1.cookie, {
+        name: "CrossShopItem",
+        inventoryItemId: item2,
+        quantity: 1,
+        unit: "pcs",
+      });
+      expect(crossShopCreate.status).toBe(400);
+
+      const movFilter = await send("GET", `/api/v1/households/${hh1}/movements?inventoryItemId=${item2}`, owner1.cookie);
+      expect(movFilter.status).toBe(200);
+      expect((movFilter.body.data as unknown[]).length).toBe(0);
+
+      const movExport = await send("GET", `/api/v1/households/${hh1}/movements/export?inventoryItemId=${item2}`, owner1.cookie);
+      expect(movExport.status).toBe(200);
+      expect(movExport.text).not.toContain(`SecretItem-${suffix}`);
+
+      // Direct cross-tenant reads on preferences / notifications / export / dashboard / movements -> 404
+      expect((await send("GET", `/api/v1/households/${hh2}/notification-preferences`, owner1.cookie)).status).toBe(404);
+      expect((await send("PATCH", `/api/v1/households/${hh2}/notification-preferences`, owner1.cookie, { lowStockEnabled: false })).status).toBe(404);
+      expect((await send("GET", `/api/v1/households/${hh2}/notifications`, owner1.cookie)).status).toBe(404);
+      expect((await send("GET", `/api/v1/households/${hh2}/inventory/export`, owner1.cookie)).status).toBe(404);
+      expect((await send("GET", `/api/v1/households/${hh2}/dashboard`, owner1.cookie)).status).toBe(404);
+      expect((await send("GET", `/api/v1/households/${hh2}/movements`, owner1.cookie)).status).toBe(404);
+
+      // 3. SA-19 1B & 2B live API checks
+      const adminDemoteAdmin = await send("PATCH", `/api/v1/households/${hh1}/members/${admin2.id}`, admin1.cookie, { role: "member" });
+      expect(adminDemoteAdmin.status).toBe(403);
+      const adminRemoveAdmin = await send("DELETE", `/api/v1/households/${hh1}/members/${admin2.id}`, admin1.cookie);
+      expect(adminRemoveAdmin.status).toBe(403);
+
+      const membersAsMember = await send("GET", `/api/v1/households/${hh1}/members`, member1.cookie);
+      expect(membersAsMember.status).toBe(200);
+      const memberRows = membersAsMember.body.data as Array<{ userId: string; email: string }>;
+      expect(memberRows.find((m) => m.userId === member1.id)?.email).toBe(member1.email);
+      expect(memberRows.find((m) => m.userId === owner1.id)?.email).toContain("***@");
+
+      // 4. Member-existence oracle check on DELETE /members/:userId (both real peer and random UUID -> 403)
+      const delExistingPeer = await send("DELETE", `/api/v1/households/${hh1}/members/${admin1.id}`, member1.cookie);
+      const delRandomUuid = await send("DELETE", `/api/v1/households/${hh1}/members/00000000-0000-4000-8000-000000009999`, member1.cookie);
+      expect(delExistingPeer.status).toBe(403);
+      expect(delRandomUuid.status).toBe(403);
+
+      // 5. Mass assignment check: extra privileged fields are stripped
+      const massItem = await send("POST", `/api/v1/households/${hh1}/inventory`, owner1.cookie, {
+        name: "SafeItem",
+        location: "Pantry",
+        quantity: 2,
+        unit: "pcs",
+        householdId: hh2,
+      });
+      expect(massItem.status).toBe(201);
+      expect((massItem.body.data as { householdId: string }).householdId).toBe(hh1);
+      const massItemId = (massItem.body.data as { id: string }).id;
+
+      const massPatch = await send("PATCH", `/api/v1/households/${hh1}/inventory/${massItemId}`, owner1.cookie, {
+        notes: "Updated",
+        quantity: 9999,
+        householdId: hh2,
+      });
+      expect(massPatch.status).toBe(200);
+      expect((massPatch.body.data as { quantity: number; householdId: string }).quantity).toBe(2);
+      expect((massPatch.body.data as { householdId: string }).householdId).toBe(hh1);
+
+      // 6. Post-removal Idempotency-Key replay MUST return 404 (not cached 201 DTO!)
+      const replayKey = `bola-replay-${suffix}`;
+      const memberPayload = {
+        name: "MemberCreatedItem",
+        location: "Fridge",
+        quantity: 1,
+        unit: "pcs",
+      };
+      const firstCreate = await send(
+        "POST",
+        `/api/v1/households/${hh1}/inventory`,
+        member1.cookie,
+        memberPayload,
+        { "Idempotency-Key": replayKey }
+      );
+      expect(firstCreate.status).toBe(201);
+
+      const removedRes = await send("DELETE", `/api/v1/households/${hh1}/members/${member1.id}`, owner1.cookie);
+      expect(removedRes.status).toBe(200);
+
+      const replayAfterRemoval = await send(
+        "POST",
+        `/api/v1/households/${hh1}/inventory`,
+        member1.cookie,
+        memberPayload,
+        { "Idempotency-Key": replayKey }
+      );
+      expect(replayAfterRemoval.status).toBe(404);
+      expect(replayAfterRemoval.headers.get("x-idempotent-replay")).toBeNull();
+    } finally {
+      for (const hid of tempHouseholds) {
+        await db.delete(households).where(eq(households.id, hid));
+      }
+      for (const email of tempEmails) {
+        await db.delete(users).where(eq(users.email, email));
+      }
+    }
   });
 });

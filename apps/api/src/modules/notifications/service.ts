@@ -73,48 +73,54 @@ export const notificationService = {
     notificationId: string,
     userId: string
   ): Promise<NotificationDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "notifications:view"
-    );
-
-    const [notif] = await db
-      .select()
-      .from(notifications)
-      .where(
-        and(
-          eq(notifications.id, notificationId),
-          eq(notifications.householdId, householdId)
-        )
-      )
-      .limit(1);
-
-    if (!notif) throw AppError.notFound("Notification not found");
-
-    const now = new Date();
-    await db
-      .insert(notificationReads)
-      .values({
+    const { notif, readAt } = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
         householdId,
-        notificationId: notif.id,
         userId,
-        readAt: now,
-      })
-      .onConflictDoNothing({
-        target: [notificationReads.notificationId, notificationReads.userId],
-      });
+        "notifications:view"
+      );
 
-    const [readRow] = await db
-      .select({ readAt: notificationReads.readAt })
-      .from(notificationReads)
-      .where(
-        and(
-          eq(notificationReads.notificationId, notif.id),
-          eq(notificationReads.userId, userId)
+      const [foundNotif] = await tx
+        .select()
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.id, notificationId),
+            eq(notifications.householdId, householdId)
+          )
         )
-      )
-      .limit(1);
+        .limit(1);
+
+      if (!foundNotif) throw AppError.notFound("Notification not found");
+
+      const now = new Date();
+      await tx
+        .insert(notificationReads)
+        .values({
+          householdId,
+          notificationId: foundNotif.id,
+          userId,
+          readAt: now,
+        })
+        .onConflictDoNothing({
+          target: [notificationReads.notificationId, notificationReads.userId],
+        });
+
+      const [readRow] = await tx
+        .select({ readAt: notificationReads.readAt })
+        .from(notificationReads)
+        .where(
+          and(
+            eq(notificationReads.householdId, householdId),
+            eq(notificationReads.notificationId, foundNotif.id),
+            eq(notificationReads.userId, userId)
+          )
+        )
+        .limit(1);
+
+      return { notif: foundNotif, readAt: readRow?.readAt ?? now };
+    });
 
     wsHub.publishToUserInHousehold(
       userId,
@@ -126,27 +132,32 @@ export const notificationService = {
       }
     );
 
-    return toDTO(notif, readRow?.readAt ?? now);
+    return toDTO(notif, readAt);
   },
 
   async markAllRead(householdId: string, userId: string): Promise<number> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "notifications:view"
-    );
+    const inserted = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "notifications:view"
+      );
 
-    const inserted = await db.execute<{ id: string }>(sql`
-      INSERT INTO notification_reads (household_id, notification_id, user_id, read_at)
-      SELECT n.household_id, n.id, ${userId}, NOW()
-      FROM notifications n
-      LEFT JOIN notification_reads nr
-        ON nr.notification_id = n.id AND nr.user_id = ${userId}
-      WHERE n.household_id = ${householdId}
-        AND nr.id IS NULL
-      ON CONFLICT (notification_id, user_id) DO NOTHING
-      RETURNING id
-    `);
+      return tx.execute<{ id: string }>(sql`
+        INSERT INTO notification_reads (household_id, notification_id, user_id, read_at)
+        SELECT n.household_id, n.id, ${userId}, NOW()
+        FROM notifications n
+        LEFT JOIN notification_reads nr
+          ON nr.household_id = n.household_id
+          AND nr.notification_id = n.id
+          AND nr.user_id = ${userId}
+        WHERE n.household_id = ${householdId}
+          AND nr.id IS NULL
+        ON CONFLICT (notification_id, user_id) DO NOTHING
+        RETURNING id
+      `);
+    });
 
     if (inserted.length > 0) {
       wsHub.publishToUserInHousehold(

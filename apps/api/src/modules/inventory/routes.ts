@@ -20,7 +20,7 @@ import { buildCsv } from "../../lib/csv";
 import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { getRequestMeta, requireAuth } from "../../middleware/auth";
-import { authorizationService } from "../../security/authorization";
+import { authorizationService, hasPermission } from "../../security/authorization";
 import { distributedRateLimiter } from "../../security/rate-limiter";
 import { wsHub } from "../../websocket/hub";
 import { auditLogService } from "../audit-logs/service";
@@ -133,28 +133,30 @@ export const inventoryRoutes = new Elysia({
   .post("/restock-to-shopping-list", async ({ params, request, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
-    await authorizationService.requirePermission(
-      householdId,
-      auth.user.id,
-      "inventory:view"
-    );
-    await authorizationService.requirePermission(
-      householdId,
-      auth.user.id,
-      "shopping:manage"
-    );
-
-    const [household] = await db
-      .select({ timezone: households.timezone })
-      .from(households)
-      .where(eq(households.id, householdId))
-      .limit(1);
-    if (!household) throw AppError.notFound("Household not found");
-
-    const todayLocal = getLocalDateString(household.timezone);
     const meta = getRequestMeta(request, server);
 
     const result = await db.transaction(async (tx) => {
+      // Lock household FOR SHARE and re-verify active membership inside the transaction
+      // so removed/demoted users cannot race smart-restock writes.
+      const membership = await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        auth.user.id,
+        "shopping:manage"
+      );
+      if (!hasPermission(membership.role, "inventory:view")) {
+        throw AppError.forbidden();
+      }
+
+      const [household] = await tx
+        .select({ timezone: households.timezone })
+        .from(households)
+        .where(eq(households.id, householdId))
+        .limit(1);
+      if (!household) throw AppError.notFound("Household not found");
+
+      const todayLocal = getLocalDateString(household.timezone);
+
       // Serialize concurrent restock requests per household to prevent duplicate pending items (SEC-AUD-03)
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext(${`restock:${householdId}`}))`
@@ -324,6 +326,12 @@ export const inventoryRoutes = new Elysia({
   .post("/", async ({ params, body, request, set, server }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
+    // Enforce authorization before idempotency lookup/insert to block post-removal replay
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "inventory:create"
+    );
     const parsed = createInventoryItemSchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(
@@ -392,6 +400,12 @@ export const inventoryRoutes = new Elysia({
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
+    // Enforce authorization before idempotency lookup/insert to block post-removal replay
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "inventory:update"
+    );
     const parsed = adjustInventoryQuantitySchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(
@@ -433,6 +447,12 @@ export const inventoryRoutes = new Elysia({
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
     const itemId = parseUuid(params.itemId, "itemId");
+    // Enforce authorization before idempotency lookup/insert to block post-removal replay
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "inventory:update"
+    );
     const parsed = consumeInventoryQuantitySchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(

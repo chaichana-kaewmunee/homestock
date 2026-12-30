@@ -47,14 +47,14 @@ export const categoryService = {
     input: { name: string; color: string; icon: string },
     meta: RequestMeta
   ): Promise<CategoryDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "categories:manage"
-    );
-
     try {
       const created = await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
+          householdId,
+          userId,
+          "categories:manage"
+        );
         const [inserted] = await tx
           .insert(categories)
           .values({
@@ -105,14 +105,14 @@ export const categoryService = {
     input: { name?: string; color?: string; icon?: string; version?: number },
     meta: RequestMeta
   ): Promise<CategoryDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "categories:manage"
-    );
-
     try {
       const updated = await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
+          householdId,
+          userId,
+          "categories:manage"
+        );
         const [row] = await tx
           .update(categories)
           .set({
@@ -194,14 +194,14 @@ export const categoryService = {
     userId: string,
     meta: RequestMeta
   ): Promise<void> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "categories:manage"
-    );
-
     try {
       await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
+          householdId,
+          userId,
+          "categories:manage"
+        );
         const [deleted] = await tx
           .delete(categories)
           .where(

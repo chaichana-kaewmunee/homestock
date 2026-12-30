@@ -89,33 +89,52 @@ export const notificationPreferencesService = {
       lowStockEnabled?: boolean;
     }
   ): Promise<NotificationPreferencesDTO> {
-    await this.get(householdId, userId);
+    const updated = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "notifications:preferences"
+      );
 
-    const [updated] = await db
-      .update(notificationPreferences)
-      .set({
-        ...(input.expiringSoonEnabled !== undefined
-          ? { expiringSoonEnabled: input.expiringSoonEnabled }
-          : {}),
-        ...(input.expiredEnabled !== undefined
-          ? { expiredEnabled: input.expiredEnabled }
-          : {}),
-        ...(input.lowStockEnabled !== undefined
-          ? { lowStockEnabled: input.lowStockEnabled }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(notificationPreferences.householdId, householdId),
-          eq(notificationPreferences.userId, userId)
+      await tx
+        .insert(notificationPreferences)
+        .values({
+          householdId,
+          userId,
+          expiringSoonEnabled: true,
+          expiredEnabled: true,
+          lowStockEnabled: true,
+        })
+        .onConflictDoNothing();
+
+      const [row] = await tx
+        .update(notificationPreferences)
+        .set({
+          ...(input.expiringSoonEnabled !== undefined
+            ? { expiringSoonEnabled: input.expiringSoonEnabled }
+            : {}),
+          ...(input.expiredEnabled !== undefined
+            ? { expiredEnabled: input.expiredEnabled }
+            : {}),
+          ...(input.lowStockEnabled !== undefined
+            ? { lowStockEnabled: input.lowStockEnabled }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(notificationPreferences.householdId, householdId),
+            eq(notificationPreferences.userId, userId)
+          )
         )
-      )
-      .returning();
+        .returning();
 
-    if (!updated) {
-      throw new Error("Failed to update notification preferences");
-    }
+      if (!row) {
+        throw new Error("Failed to update notification preferences");
+      }
+      return row;
+    });
 
     return {
       id: updated.id,

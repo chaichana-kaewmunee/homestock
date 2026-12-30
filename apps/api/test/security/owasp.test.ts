@@ -842,4 +842,135 @@ describe("WebSocket Connection Limit & Isolation", () => {
       canonicalJsonStringify({ a: { c: 3, d: 4 }, b: 2 })
     );
   });
+
+  it("BOLA-01: WebSocket subscription count tracks actual Set state against fake unsubscribe, duplicate subscribe, and eviction drift", () => {
+    const hub = new HouseholdWsHub();
+    hub.register({
+      id: "ws-bola",
+      userId: "u-bola",
+      subscribedHouseholds: new Set(),
+      send: () => {},
+      close: () => {},
+    });
+
+    // Fake unsubscribe on unsubscribed household must return false and stay at 0
+    expect(hub.unsubscribe("ws-bola", "hh-never")).toBe(false);
+    expect(hub.getClientSubscriptionCount("ws-bola")).toBe(0);
+
+    // Duplicate subscribe keeps exact count of 1
+    hub.subscribe("ws-bola", "hh-1");
+    expect(hub.isSubscribed("ws-bola", "hh-1")).toBe(true);
+    hub.subscribe("ws-bola", "hh-1");
+    expect(hub.getClientSubscriptionCount("ws-bola")).toBe(1);
+
+    // Second household increments to 2; server-side eviction drops count back to 1
+    hub.subscribe("ws-bola", "hh-2");
+    expect(hub.getClientSubscriptionCount("ws-bola")).toBe(2);
+    expect(hub.evictHousehold("hh-1")).toBe(1);
+    expect(hub.isSubscribed("ws-bola", "hh-1")).toBe(false);
+    expect(hub.getClientSubscriptionCount("ws-bola")).toBe(1);
+
+    // User removal from household drops count to 0
+    expect(hub.unsubscribeUserFromHousehold("u-bola", "hh-2")).toBe(1);
+    expect(hub.getClientSubscriptionCount("ws-bola")).toBe(0);
+  });
+
+  it("BOLA-02..05: enforces pre-idempotency authz, transactional FOR SHARE re-check, removeMember oracle fix, and HTTP method allowlists", async () => {
+    const invRoutes = await Bun.file(
+      `${import.meta.dir}/../../src/modules/inventory/routes.ts`
+    ).text();
+    // Each withIdempotency call must be preceded by requirePermission inside its handler
+    for (const marker of ['"inventory:create"', '"inventory:update"']) {
+      expect(invRoutes).toContain(marker);
+    }
+    const postIdx = invRoutes.indexOf('.post("/", async');
+    const postPermIdx = invRoutes.indexOf('"inventory:create"', postIdx);
+    const postIdemIdx = invRoutes.indexOf("withIdempotency(", postIdx);
+    expect(postPermIdx).toBeGreaterThan(postIdx);
+    expect(postPermIdx).toBeLessThan(postIdemIdx);
+
+    const adjustIdx = invRoutes.indexOf('.post("/:itemId/adjust"');
+    const adjustPermIdx = invRoutes.indexOf('"inventory:update"', adjustIdx);
+    const adjustIdemIdx = invRoutes.indexOf("withIdempotency(", adjustIdx);
+    expect(adjustPermIdx).toBeGreaterThan(adjustIdx);
+    expect(adjustPermIdx).toBeLessThan(adjustIdemIdx);
+
+    const consumeIdx = invRoutes.indexOf('.post("/:itemId/consume"');
+    const consumePermIdx = invRoutes.indexOf('"inventory:update"', consumeIdx);
+    const consumeIdemIdx = invRoutes.indexOf("withIdempotency(", consumeIdx);
+    expect(consumePermIdx).toBeGreaterThan(consumeIdx);
+    expect(consumePermIdx).toBeLessThan(consumeIdemIdx);
+
+    const shopRoutes = await Bun.file(
+      `${import.meta.dir}/../../src/modules/shopping-list/routes.ts`
+    ).text();
+    const shopPostIdx = shopRoutes.indexOf('.post("/", async');
+    const shopPermIdx = shopRoutes.indexOf('"shopping:manage"', shopPostIdx);
+    const shopIdemIdx = shopRoutes.indexOf("withIdempotency(", shopPostIdx);
+    expect(shopPermIdx).toBeGreaterThan(shopPostIdx);
+    expect(shopPermIdx).toBeLessThan(shopIdemIdx);
+
+    // removeMember checks members:remove before looking up target and clears departed user's idempotency keys
+    const hhService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/households/service.ts`
+    ).text();
+    const removeFnIdx = hhService.indexOf("async removeMember(");
+    const permCheckIdx = hhService.indexOf('"members:remove"', removeFnIdx);
+    const targetQueryIdx = hhService.indexOf("const [target] =", removeFnIdx);
+    expect(permCheckIdx).toBeGreaterThan(removeFnIdx);
+    expect(permCheckIdx).toBeLessThan(targetQueryIdx);
+    expect(hhService).toContain(".delete(idempotencyKeys)");
+
+    // requirePermissionTx takes FOR SHARE lock and re-checks users.isActive
+    const authzText = await Bun.file(
+      `${import.meta.dir}/../../src/security/authorization.ts`
+    ).text();
+    expect(authzText).toContain("async requirePermissionTx(");
+    expect(authzText).toContain('.for("share")');
+
+    // WebSocket route uses hub Set state instead of manual subscribedCount
+    const wsRoutesText = await Bun.file(
+      `${import.meta.dir}/../../src/websocket/routes.ts`
+    ).text();
+    expect(wsRoutesText).not.toContain("subscribedCount");
+    expect(wsRoutesText).toContain("wsHub.getClientSubscriptionCount(");
+    expect(wsRoutesText).toContain("wsHub.isSubscribed(");
+
+    // Defense-in-depth tenant/user predicates in services
+    const invService = await Bun.file(
+      `${import.meta.dir}/../../src/modules/inventory/service.ts`
+    ).text();
+    expect(invService).toContain("eq(categories.householdId, householdId)");
+    expect(invService).toContain("requirePermissionTx(");
+    const authServiceText = await Bun.file(
+      `${import.meta.dir}/../../src/modules/auth/service.ts`
+    ).text();
+    expect(authServiceText).toContain("eq(sessions.userId, userId)");
+
+    // HTTP method tampering on mismatched methods must reject safely (404/403)
+    const app = createApp();
+    const dummyId = "00000000-0000-4000-8000-000000000001";
+    const tamperedRequests = [
+      new Request(`http://localhost:3001/api/v1/households/${dummyId}`, {
+        method: "PUT",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      }),
+      new Request("http://localhost:3001/api/v1/auth/me", {
+        method: "DELETE",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      }),
+      new Request(`http://localhost:3001/api/v1/households/${dummyId}/audit-logs`, {
+        method: "PATCH",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      }),
+      new Request(`http://localhost:3001/api/v1/households/${dummyId}/dashboard`, {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+      }),
+    ];
+    for (const req of tamperedRequests) {
+      const res = await app.handle(req);
+      expect([401, 403, 404, 405]).toContain(res.status);
+    }
+  });
 });

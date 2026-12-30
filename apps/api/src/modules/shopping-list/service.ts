@@ -66,7 +66,10 @@ export const shoppingListService = {
       .from(shoppingListItems)
       .leftJoin(
         inventoryItems,
-        eq(shoppingListItems.inventoryItemId, inventoryItems.id)
+        and(
+          eq(shoppingListItems.inventoryItemId, inventoryItems.id),
+          eq(inventoryItems.householdId, householdId)
+        )
       )
       .where(and(...conditions))
       .orderBy(desc(shoppingListItems.createdAt))
@@ -90,12 +93,6 @@ export const shoppingListService = {
       notes?: string | null;
     }
   ): Promise<ShoppingItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "shopping:manage"
-    );
-
     const roundedQty = roundQuantity(input.quantity);
     if (roundedQty < MIN_QUANTITY || roundedQty > MAX_QUANTITY) {
       throw AppError.validation(
@@ -104,36 +101,46 @@ export const shoppingListService = {
     }
 
     try {
-      const [created] = await db
-        .insert(shoppingListItems)
-        .values({
+      const { created, linkedName } = await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
           householdId,
-          inventoryItemId: input.inventoryItemId ?? null,
-          name: input.name.trim(),
-          quantity: roundedQty.toFixed(3),
-          unit: input.unit.trim(),
-          status: "pending",
-          notes: input.notes ?? null,
-          createdBy: userId,
-        })
-        .returning();
+          userId,
+          "shopping:manage"
+        );
 
-      if (!created) throw AppError.internal("Failed to create shopping item");
+        const [row] = await tx
+          .insert(shoppingListItems)
+          .values({
+            householdId,
+            inventoryItemId: input.inventoryItemId ?? null,
+            name: input.name.trim(),
+            quantity: roundedQty.toFixed(3),
+            unit: input.unit.trim(),
+            status: "pending",
+            notes: input.notes ?? null,
+            createdBy: userId,
+          })
+          .returning();
 
-      let linkedName: string | null = null;
-      if (created.inventoryItemId) {
-        const [inv] = await db
-          .select({ name: inventoryItems.name })
-          .from(inventoryItems)
-          .where(
-            and(
-              eq(inventoryItems.id, created.inventoryItemId),
-              eq(inventoryItems.householdId, householdId)
+        if (!row) throw AppError.internal("Failed to create shopping item");
+
+        let invName: string | null = null;
+        if (row.inventoryItemId) {
+          const [inv] = await tx
+            .select({ name: inventoryItems.name })
+            .from(inventoryItems)
+            .where(
+              and(
+                eq(inventoryItems.id, row.inventoryItemId),
+                eq(inventoryItems.householdId, householdId)
+              )
             )
-          )
-          .limit(1);
-        linkedName = inv?.name ?? null;
-      }
+            .limit(1);
+          invName = inv?.name ?? null;
+        }
+        return { created: row, linkedName: invName };
+      });
 
       wsHub.publishToHousehold(householdId, "shopping.item.created", {
         shoppingItemId: created.id,
@@ -166,12 +173,6 @@ export const shoppingListService = {
       version?: number;
     }
   ): Promise<ShoppingItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "shopping:manage"
-    );
-
     let roundedQty: number | undefined;
     if (input.quantity !== undefined) {
       roundedQty = roundQuantity(input.quantity);
@@ -182,68 +183,78 @@ export const shoppingListService = {
       }
     }
 
-    const [updated] = await db
-      .update(shoppingListItems)
-      .set({
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(roundedQty !== undefined
-          ? { quantity: roundedQty.toFixed(3) }
-          : {}),
-        ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-        version: sql`${shoppingListItems.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        input.version !== undefined
-          ? and(
-              eq(shoppingListItems.id, itemId),
-              eq(shoppingListItems.householdId, householdId),
-              eq(shoppingListItems.version, input.version)
-            )
-          : and(
-              eq(shoppingListItems.id, itemId),
-              eq(shoppingListItems.householdId, householdId)
-            )
-      )
-      .returning();
+    const { updated, linkedName } = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "shopping:manage"
+      );
 
-    if (!updated) {
-      if (input.version !== undefined) {
-        const [exists] = await db
-          .select({ id: shoppingListItems.id })
-          .from(shoppingListItems)
+      const [row] = await tx
+        .update(shoppingListItems)
+        .set({
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(roundedQty !== undefined
+            ? { quantity: roundedQty.toFixed(3) }
+            : {}),
+          ...(input.unit !== undefined ? { unit: input.unit.trim() } : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          version: sql`${shoppingListItems.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          input.version !== undefined
+            ? and(
+                eq(shoppingListItems.id, itemId),
+                eq(shoppingListItems.householdId, householdId),
+                eq(shoppingListItems.version, input.version)
+              )
+            : and(
+                eq(shoppingListItems.id, itemId),
+                eq(shoppingListItems.householdId, householdId)
+              )
+        )
+        .returning();
+
+      if (!row) {
+        if (input.version !== undefined) {
+          const [exists] = await tx
+            .select({ id: shoppingListItems.id })
+            .from(shoppingListItems)
+            .where(
+              and(
+                eq(shoppingListItems.id, itemId),
+                eq(shoppingListItems.householdId, householdId)
+              )
+            )
+            .limit(1);
+          if (exists) {
+            throw AppError.conflict(
+              "Shopping item was modified by another user; please refresh and retry"
+            );
+          }
+        }
+        throw AppError.notFound("Shopping list item not found");
+      }
+
+      let invName: string | null = null;
+      if (row.inventoryItemId) {
+        const [inv] = await tx
+          .select({ name: inventoryItems.name })
+          .from(inventoryItems)
           .where(
             and(
-              eq(shoppingListItems.id, itemId),
-              eq(shoppingListItems.householdId, householdId)
+              eq(inventoryItems.id, row.inventoryItemId),
+              eq(inventoryItems.householdId, householdId)
             )
           )
           .limit(1);
-        if (exists) {
-          throw AppError.conflict(
-            "Shopping item was modified by another user; please refresh and retry"
-          );
-        }
+        invName = inv?.name ?? null;
       }
-      throw AppError.notFound("Shopping list item not found");
-    }
-
-    let linkedName: string | null = null;
-    if (updated.inventoryItemId) {
-      const [inv] = await db
-        .select({ name: inventoryItems.name })
-        .from(inventoryItems)
-        .where(
-          and(
-            eq(inventoryItems.id, updated.inventoryItemId),
-            eq(inventoryItems.householdId, householdId)
-          )
-        )
-        .limit(1);
-      linkedName = inv?.name ?? null;
-    }
+      return { updated: row, linkedName: invName };
+    });
 
     wsHub.publishToHousehold(householdId, "shopping.item.updated", {
       shoppingItemId: updated.id,
@@ -258,23 +269,26 @@ export const shoppingListService = {
     itemId: string,
     userId: string
   ): Promise<void> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "shopping:manage"
-    );
+    await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "shopping:manage"
+      );
 
-    const [deleted] = await db
-      .delete(shoppingListItems)
-      .where(
-        and(
-          eq(shoppingListItems.id, itemId),
-          eq(shoppingListItems.householdId, householdId)
+      const [deleted] = await tx
+        .delete(shoppingListItems)
+        .where(
+          and(
+            eq(shoppingListItems.id, itemId),
+            eq(shoppingListItems.householdId, householdId)
+          )
         )
-      )
-      .returning({ id: shoppingListItems.id });
+        .returning({ id: shoppingListItems.id });
 
-    if (!deleted) throw AppError.notFound("Shopping list item not found");
+      if (!deleted) throw AppError.notFound("Shopping list item not found");
+    });
 
     wsHub.publishToHousehold(householdId, "shopping.item.deleted", {
       shoppingItemId: itemId,

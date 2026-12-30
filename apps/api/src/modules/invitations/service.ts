@@ -107,6 +107,14 @@ export const invitationService = {
     const expiresAt = new Date(Date.now() + input.expiresInDays * 86_400_000);
 
     const created = await db.transaction(async (tx) => {
+      // Re-verify active membership and permission inside transaction to close TOCTOU window
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        actorUserId,
+        "members:invite"
+      );
+
       // Revoke any previous active invitation for the same (householdId, email) (CW-15)
       await tx
         .update(invitations)
@@ -179,13 +187,14 @@ export const invitationService = {
     actorUserId: string,
     meta: RequestMeta
   ): Promise<InvitationDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      actorUserId,
-      "members:invite"
-    );
-
     const revoked = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        actorUserId,
+        "members:invite"
+      );
+
       const [row] = await tx
         .update(invitations)
         .set({ revokedAt: new Date() })

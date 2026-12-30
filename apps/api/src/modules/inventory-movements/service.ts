@@ -46,7 +46,10 @@ export const inventoryMovementService = {
       .from(inventoryMovements)
       .innerJoin(
         inventoryItems,
-        eq(inventoryMovements.inventoryItemId, inventoryItems.id)
+        and(
+          eq(inventoryMovements.inventoryItemId, inventoryItems.id),
+          eq(inventoryItems.householdId, householdId)
+        )
       )
       .leftJoin(users, eq(inventoryMovements.actorUserId, users.id))
       .where(and(...conditions))

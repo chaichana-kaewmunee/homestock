@@ -254,7 +254,13 @@ export const inventoryService = {
         categoryColor: categories.color,
       })
       .from(inventoryItems)
-      .leftJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .leftJoin(
+        categories,
+        and(
+          eq(inventoryItems.categoryId, categories.id),
+          eq(categories.householdId, householdId)
+        )
+      )
       .where(and(...conditions))
       .orderBy(orderExpr, asc(inventoryItems.name))
       .limit(query.pageSize)
@@ -286,7 +292,13 @@ export const inventoryService = {
         categoryColor: categories.color,
       })
       .from(inventoryItems)
-      .leftJoin(categories, eq(inventoryItems.categoryId, categories.id))
+      .leftJoin(
+        categories,
+        and(
+          eq(inventoryItems.categoryId, categories.id),
+          eq(categories.householdId, householdId)
+        )
+      )
       .where(
         and(
           eq(inventoryItems.id, itemId),
@@ -318,12 +330,6 @@ export const inventoryService = {
     },
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "inventory:create"
-    );
-
     const initialQty = roundQuantity(input.quantity);
     if (initialQty < MIN_QUANTITY || initialQty > MAX_QUANTITY) {
       throw AppError.validation(
@@ -333,6 +339,12 @@ export const inventoryService = {
 
     try {
       const created = await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
+          householdId,
+          userId,
+          "inventory:create"
+        );
         const [item] = await tx
           .insert(inventoryItems)
           .values({
@@ -421,14 +433,14 @@ export const inventoryService = {
     },
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "inventory:update"
-    );
-
     try {
       await db.transaction(async (tx) => {
+        await authorizationService.requirePermissionTx(
+          tx,
+          householdId,
+          userId,
+          "inventory:update"
+        );
         const [existing] = await tx
           .select()
           .from(inventoryItems)
@@ -547,12 +559,6 @@ export const inventoryService = {
     },
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "inventory:update"
-    );
-
     const change = roundQuantity(input.quantityChange);
     if (Math.abs(change) < MIN_QUANTITY) {
       throw AppError.validation("quantityChange magnitude must be at least 0.001");
@@ -571,6 +577,12 @@ export const inventoryService = {
     }
 
     const result = await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "inventory:update"
+      );
       // Row-level lock prevents concurrent lost updates / negative stock
       const [locked] = await tx
         .select()
@@ -612,7 +624,12 @@ export const inventoryService = {
           version: sql`${inventoryItems.version} + 1`,
           updatedAt: new Date(),
         })
-        .where(eq(inventoryItems.id, itemId));
+        .where(
+          and(
+            eq(inventoryItems.id, itemId),
+            eq(inventoryItems.householdId, householdId)
+          )
+        );
 
       const [movement] = await tx
         .insert(inventoryMovements)
@@ -665,34 +682,40 @@ export const inventoryService = {
     userId: string,
     meta: RequestMeta
   ): Promise<void> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "inventory:delete"
-    );
+    await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "inventory:delete"
+      );
 
-    const [updated] = await db
-      .update(inventoryItems)
-      .set({ archivedAt: new Date(), updatedAt: new Date() })
-      .where(
-        and(
-          eq(inventoryItems.id, itemId),
-          eq(inventoryItems.householdId, householdId),
-          isNull(inventoryItems.archivedAt)
+      const [updated] = await tx
+        .update(inventoryItems)
+        .set({ archivedAt: new Date(), updatedAt: new Date() })
+        .where(
+          and(
+            eq(inventoryItems.id, itemId),
+            eq(inventoryItems.householdId, householdId),
+            isNull(inventoryItems.archivedAt)
+          )
         )
-      )
-      .returning({ id: inventoryItems.id });
+        .returning({ id: inventoryItems.id });
 
-    if (!updated) throw AppError.notFound("Active inventory item not found");
+      if (!updated) throw AppError.notFound("Active inventory item not found");
 
-    await auditLogService.record({
-      householdId,
-      actorUserId: userId,
-      action: "inventory.archived",
-      resourceType: "inventory_item",
-      resourceId: itemId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId: userId,
+          action: "inventory.archived",
+          resourceType: "inventory_item",
+          resourceId: itemId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
     });
 
     wsHub.publishToHousehold(householdId, "inventory.item.archived", { itemId });
@@ -704,34 +727,40 @@ export const inventoryService = {
     userId: string,
     meta: RequestMeta
   ): Promise<InventoryItemDTO> {
-    await authorizationService.requirePermission(
-      householdId,
-      userId,
-      "inventory:update"
-    );
+    await db.transaction(async (tx) => {
+      await authorizationService.requirePermissionTx(
+        tx,
+        householdId,
+        userId,
+        "inventory:update"
+      );
 
-    const [updated] = await db
-      .update(inventoryItems)
-      .set({ archivedAt: null, updatedAt: new Date() })
-      .where(
-        and(
-          eq(inventoryItems.id, itemId),
-          eq(inventoryItems.householdId, householdId),
-          isNotNull(inventoryItems.archivedAt)
+      const [updated] = await tx
+        .update(inventoryItems)
+        .set({ archivedAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(inventoryItems.id, itemId),
+            eq(inventoryItems.householdId, householdId),
+            isNotNull(inventoryItems.archivedAt)
+          )
         )
-      )
-      .returning({ id: inventoryItems.id });
+        .returning({ id: inventoryItems.id });
 
-    if (!updated) throw AppError.notFound("Archived inventory item not found");
+      if (!updated) throw AppError.notFound("Archived inventory item not found");
 
-    await auditLogService.record({
-      householdId,
-      actorUserId: userId,
-      action: "inventory.restored",
-      resourceType: "inventory_item",
-      resourceId: itemId,
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
+      await auditLogService.record(
+        {
+          householdId,
+          actorUserId: userId,
+          action: "inventory.restored",
+          resourceType: "inventory_item",
+          resourceId: itemId,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+        tx
+      );
     });
 
     wsHub.publishToHousehold(householdId, "inventory.item.restored", { itemId });

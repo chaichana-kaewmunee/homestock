@@ -12,6 +12,7 @@ import { AppError } from "../../lib/errors";
 import { withIdempotency } from "../../lib/idempotency";
 import { ok, okPaged } from "../../lib/response";
 import { requireAuth } from "../../middleware/auth";
+import { authorizationService } from "../../security/authorization";
 import { shoppingListService } from "./service";
 
 function parseUuid(value: string, label: string): string {
@@ -56,6 +57,12 @@ export const shoppingListRoutes = new Elysia({
   .post("/", async ({ params, body, request, set }) => {
     const auth = await requireAuth(request);
     const householdId = parseUuid(params.householdId, "householdId");
+    // Enforce authorization before idempotency lookup/insert to block post-removal replay
+    await authorizationService.requirePermission(
+      householdId,
+      auth.user.id,
+      "shopping:manage"
+    );
     const parsed = createShoppingItemSchema.safeParse(body);
     if (!parsed.success) {
       throw AppError.validation(

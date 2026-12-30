@@ -5,7 +5,12 @@ import type {
   HouseholdRole,
 } from "@homestock/shared";
 import { db } from "../../db/client";
-import { householdMembers, households, users } from "../../db/schema/index";
+import {
+  householdMembers,
+  households,
+  idempotencyKeys,
+  users,
+} from "../../db/schema/index";
 import { AppError } from "../../lib/errors";
 import {
   assertCanManageTargetMember,
@@ -525,6 +530,10 @@ export const householdService = {
         throw AppError.notFound("Household not found");
       }
 
+      if (!isSelfLeave && !hasPermission(freshActor.role, "members:remove")) {
+        throw AppError.forbidden();
+      }
+
       const [target] = await tx
         .select()
         .from(householdMembers)
@@ -541,9 +550,6 @@ export const householdService = {
       }
 
       if (!isSelfLeave) {
-        if (!hasPermission(freshActor.role, "members:remove")) {
-          throw AppError.forbidden();
-        }
         assertCanManageTargetMember(freshActor.role, target.role);
       }
 
@@ -568,6 +574,16 @@ export const householdService = {
           and(
             eq(householdMembers.householdId, householdId),
             eq(householdMembers.userId, targetUserId)
+          )
+        );
+
+      // Remove cached idempotent response payloads scoped to the departed member
+      await tx
+        .delete(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.householdId, householdId),
+            eq(idempotencyKeys.userId, targetUserId)
           )
         );
 

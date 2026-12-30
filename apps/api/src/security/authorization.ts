@@ -1,8 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import type { HouseholdRole } from "@homestock/shared";
 import { db } from "../db/client";
-import { householdMembers, users } from "../db/schema/index";
+import { householdMembers, households, users } from "../db/schema/index";
 import { AppError } from "../lib/errors";
+
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export type PermissionAction =
   | "household:view"
@@ -142,5 +144,54 @@ export const authorizationService = {
       throw AppError.forbidden();
     }
     return membership;
+  },
+
+  /**
+   * Re-verifies active household membership and permission inside a write transaction.
+   * Takes a FOR SHARE lock on the household row so concurrent normal mutations do not
+   * block each other while strictly serializing against FOR UPDATE membership removal,
+   * role demotion, and household deletion (closing TOCTOU authorization windows).
+   */
+  async requirePermissionTx(
+    tx: DbTx,
+    householdId: string,
+    userId: string,
+    action: PermissionAction
+  ): Promise<MembershipContext> {
+    const [lockedHousehold] = await tx
+      .select({ id: households.id })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .for("share")
+      .limit(1);
+
+    if (!lockedHousehold) {
+      throw AppError.notFound("Household not found");
+    }
+
+    const [row] = await tx
+      .select({
+        householdId: householdMembers.householdId,
+        userId: householdMembers.userId,
+        role: householdMembers.role,
+      })
+      .from(householdMembers)
+      .innerJoin(users, eq(householdMembers.userId, users.id))
+      .where(
+        and(
+          eq(householdMembers.householdId, householdId),
+          eq(householdMembers.userId, userId),
+          eq(users.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (!row) {
+      throw AppError.notFound("Household not found");
+    }
+    if (!hasPermission(row.role, action)) {
+      throw AppError.forbidden();
+    }
+    return row;
   },
 };

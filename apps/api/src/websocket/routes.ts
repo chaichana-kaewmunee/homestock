@@ -28,7 +28,6 @@ interface WsSocketData {
   clientId?: string;
   userId?: string;
   sessionId?: string;
-  subscribedCount?: number;
   authTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -68,7 +67,6 @@ function registerAuthenticatedSocket(
   data.clientId = clientId;
   data.userId = userId;
   data.sessionId = sessionId;
-  data.subscribedCount = 0;
 
   const registered = wsHub.register({
     id: clientId,
@@ -228,11 +226,14 @@ export const websocketRoutes = new Elysia().ws("/ws", {
 
     if (msg.action === "unsubscribe") {
       wsHub.unsubscribe(data.clientId, msg.householdId);
-      data.subscribedCount = Math.max(0, (data.subscribedCount ?? 1) - 1);
       return;
     }
 
-    if ((data.subscribedCount ?? 0) >= MAX_SUBSCRIPTIONS_PER_SOCKET) {
+    const alreadySubscribed = wsHub.isSubscribed(data.clientId, msg.householdId);
+    if (
+      !alreadySubscribed &&
+      wsHub.getClientSubscriptionCount(data.clientId) >= MAX_SUBSCRIPTIONS_PER_SOCKET
+    ) {
       ws.send(
         JSON.stringify({
           event: "subscription.error",
@@ -272,7 +273,6 @@ export const websocketRoutes = new Elysia().ws("/ws", {
     }
 
     wsHub.subscribe(data.clientId, msg.householdId);
-    data.subscribedCount = (data.subscribedCount ?? 0) + 1;
     ws.send(
       JSON.stringify({
         event: "subscription.confirmed",

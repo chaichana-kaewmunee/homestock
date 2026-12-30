@@ -197,7 +197,13 @@ export const authService = {
     await db
       .update(sessions)
       .set({ revokedAt: new Date() })
-      .where(and(eq(sessions.id, sessionId), isNull(sessions.revokedAt)));
+      .where(
+        and(
+          eq(sessions.id, sessionId),
+          eq(sessions.userId, userId),
+          isNull(sessions.revokedAt)
+        )
+      );
 
     wsHub.disconnectSession(sessionId);
 

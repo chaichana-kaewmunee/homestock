@@ -179,18 +179,28 @@ export class HouseholdWsHub {
     this.clientsByHousehold.set(householdId, set);
   }
 
-  unsubscribe(clientId: string, householdId: string): void {
+  unsubscribe(clientId: string, householdId: string): boolean {
+    let removed = false;
     const client = this.clientsById.get(clientId);
     if (client) {
-      client.subscribedHouseholds.delete(householdId);
+      removed = client.subscribedHouseholds.delete(householdId);
     }
     const set = this.clientsByHousehold.get(householdId);
     if (set) {
-      set.delete(clientId);
+      if (set.delete(clientId)) removed = true;
       if (set.size === 0) {
         this.clientsByHousehold.delete(householdId);
       }
     }
+    return removed;
+  }
+
+  isSubscribed(clientId: string, householdId: string): boolean {
+    return this.clientsById.get(clientId)?.subscribedHouseholds.has(householdId) ?? false;
+  }
+
+  getClientSubscriptionCount(clientId: string): number {
+    return this.clientsById.get(clientId)?.subscribedHouseholds.size ?? 0;
   }
 
   private unsubscribeUserFromHouseholdLocal(
