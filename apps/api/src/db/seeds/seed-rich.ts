@@ -3,6 +3,7 @@ import { getLocalDateString, roundQuantity } from "@homestock/shared";
 import { generateOpaqueToken, sha256Hex } from "../../security/crypto";
 import { buildNotificationIdempotencyKey } from "../../workers/notification-worker";
 import { closeDatabase, db } from "../client";
+import { sanitizeErrorMessage } from "../../lib/errors";
 import { assertSafeSeedEnvironment, resolveSeedPassword } from "./guard";
 import {
   auditLogs,
@@ -896,7 +897,7 @@ async function seedRich(): Promise<void> {
 
 seedRich()
   .catch((err: unknown) => {
-    console.error("Rich seed failed:", err);
+    console.error("Rich seed failed:", sanitizeErrorMessage(err));
     process.exitCode = 1;
   })
   .finally(async () => {

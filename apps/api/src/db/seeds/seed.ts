@@ -1,5 +1,6 @@
 import { eq, and } from "drizzle-orm";
 import { closeDatabase, db } from "../client";
+import { sanitizeErrorMessage } from "../../lib/errors";
 import { assertSafeSeedEnvironment, resolveSeedPassword } from "./guard";
 import {
   categories,
@@ -163,7 +164,7 @@ async function seed(): Promise<void> {
 
 seed()
   .catch((err: unknown) => {
-    console.error("Seed failed:", err);
+    console.error("Seed failed:", sanitizeErrorMessage(err));
     process.exitCode = 1;
   })
   .finally(async () => {

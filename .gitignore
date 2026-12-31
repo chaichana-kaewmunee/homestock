@@ -26,3 +26,6 @@ playwright-report/
 
 # SpannerCG local index cache
 .spannercg/
+
+# Local security audit reports & HTML portal
+docs/security/

@@ -1028,6 +1028,28 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(ciText).toContain("scanners: secret");
     expect(ciText).toContain("semgrep/semgrep:");
 
+    // ASI-NEW-01: seed error paths sanitize DB params/credentials before stderr output
+    const seedText = await Bun.file(
+      `${import.meta.dir}/../../src/db/seeds/seed.ts`
+    ).text();
+    const seedRichText = await Bun.file(
+      `${import.meta.dir}/../../src/db/seeds/seed-rich.ts`
+    ).text();
+    expect(seedText).toContain("sanitizeErrorMessage(err)");
+    expect(seedRichText).toContain("sanitizeErrorMessage(err)");
+
+    // ASI-RES-01: outbound signed webhooks include timestamp in HMAC payload for replay protection
+    const mailerText = await Bun.file(
+      `${import.meta.dir}/../../src/lib/mailer.ts`
+    ).text();
+    const obsText = await Bun.file(
+      `${import.meta.dir}/../../src/lib/observability.ts`
+    ).text();
+    expect(mailerText).toContain('headers["X-HomeStock-Timestamp"]');
+    expect(mailerText).toMatch(/\.update\(`\$\{timestamp\}\.\$\{rawBody\}`\)/);
+    expect(obsText).toContain('headers["X-HomeStock-Timestamp"]');
+    expect(obsText).toMatch(/\.update\(`\$\{timestamp\}\.\$\{rawBody\}`\)/);
+
     // AUD-06: production config rejects http:// webhooks and unsigned MAIL_WEBHOOK_URL
     const httpWebhookProc = Bun.spawnSync(
       ["bun", "-e", "import './src/config/env.ts'"],

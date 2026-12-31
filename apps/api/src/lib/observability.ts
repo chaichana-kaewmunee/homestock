@@ -47,9 +47,11 @@ export async function reportError(event: ErrorReportEvent): Promise<boolean> {
         "Content-Type": "application/json",
       };
       if (config.webhookSigningSecret) {
+        const timestamp = String(Math.floor(Date.now() / 1000));
         const sig = createHmac("sha256", config.webhookSigningSecret)
-          .update(rawBody)
+          .update(`${timestamp}.${rawBody}`)
           .digest("hex");
+        headers["X-HomeStock-Timestamp"] = timestamp;
         headers["X-HomeStock-Signature"] = `sha256=${sig}`;
       }
       const res = await fetch(url, {
