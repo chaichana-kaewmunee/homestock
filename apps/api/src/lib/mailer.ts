@@ -50,6 +50,7 @@ export async function sendViaResend(
     try {
       const res = await fetchImpl(RESEND_API_URL, {
         method: "POST",
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${opts.apiKey}`,
@@ -83,8 +84,16 @@ export async function sendViaResend(
   }
 }
 
-async function sendViaWebhook(message: EmailMessage): Promise<{ delivered: boolean }> {
-  const url = config.mailWebhookUrl;
+export async function sendViaWebhook(
+  message: EmailMessage,
+  opts?: {
+    url?: string;
+    from?: string;
+    signingSecret?: string;
+    fetchImpl?: MailFetchLike;
+  }
+): Promise<{ delivered: boolean }> {
+  const url = opts?.url ?? config.mailWebhookUrl;
   if (!url) {
     // Do NOT log raw tokens or email body content; log safe delivery metadata only.
     logger.info("Mail provider not configured; skipping outbound email", {
@@ -94,12 +103,16 @@ async function sendViaWebhook(message: EmailMessage): Promise<{ delivered: boole
     return { delivered: false };
   }
 
+  const from = opts?.from ?? config.mailFrom;
+  const signingSecret = opts?.signingSecret ?? config.webhookSigningSecret;
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), MAIL_TIMEOUT_MS);
     try {
       const rawBody = JSON.stringify({
-        from: config.mailFrom,
+        from,
         to: message.to,
         subject: message.subject,
         text: message.text,
@@ -108,16 +121,17 @@ async function sendViaWebhook(message: EmailMessage): Promise<{ delivered: boole
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      if (config.webhookSigningSecret) {
+      if (signingSecret) {
         const timestamp = String(Math.floor(Date.now() / 1000));
-        const sig = createHmac("sha256", config.webhookSigningSecret)
+        const sig = createHmac("sha256", signingSecret)
           .update(`${timestamp}.${rawBody}`)
           .digest("hex");
         headers["X-HomeStock-Timestamp"] = timestamp;
         headers["X-HomeStock-Signature"] = `sha256=${sig}`;
       }
-      const res = await fetch(url, {
+      const res = await fetchImpl(url, {
         method: "POST",
+        redirect: "error",
         headers,
         body: rawBody,
         signal: controller.signal,

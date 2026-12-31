@@ -33,6 +33,7 @@ export async function lookupBarcodeExternal(
     )}.json?fields=product_name,product_name_en,product_name_th,brands,quantity`;
     const res = await fetchImpl(url, {
       method: "GET",
+      redirect: "error",
       headers: {
         Accept: "application/json",
         "User-Agent": "HomeStock/1.0 (+https://github.com/chaichana-kaewmunee/homestock)",

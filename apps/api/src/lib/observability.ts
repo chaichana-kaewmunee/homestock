@@ -22,9 +22,24 @@ const REPORT_TIMEOUT_MS = 3000;
  * Always non-blocking and swallows network failures so error reporting can never
  * break API responses or crash the worker.
  */
-export async function reportError(event: ErrorReportEvent): Promise<boolean> {
-  const url = config.errorReportingWebhookUrl;
+export type ErrorFetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit
+) => Promise<Response>;
+
+export async function reportError(
+  event: ErrorReportEvent,
+  opts?: {
+    url?: string;
+    signingSecret?: string;
+    fetchImpl?: ErrorFetchLike;
+  }
+): Promise<boolean> {
+  const url = opts?.url ?? config.errorReportingWebhookUrl;
   if (!url) return false;
+
+  const signingSecret = opts?.signingSecret ?? config.webhookSigningSecret;
+  const fetchImpl = opts?.fetchImpl ?? fetch;
 
   const payload = {
     service: "homestock-api",
@@ -46,16 +61,17 @@ export async function reportError(event: ErrorReportEvent): Promise<boolean> {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
       };
-      if (config.webhookSigningSecret) {
+      if (signingSecret) {
         const timestamp = String(Math.floor(Date.now() / 1000));
-        const sig = createHmac("sha256", config.webhookSigningSecret)
+        const sig = createHmac("sha256", signingSecret)
           .update(`${timestamp}.${rawBody}`)
           .digest("hex");
         headers["X-HomeStock-Timestamp"] = timestamp;
         headers["X-HomeStock-Signature"] = `sha256=${sig}`;
       }
-      const res = await fetch(url, {
+      const res = await fetchImpl(url, {
         method: "POST",
+        redirect: "error",
         headers,
         body: rawBody,
         signal: controller.signal,

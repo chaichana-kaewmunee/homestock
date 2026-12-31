@@ -1090,4 +1090,85 @@ describe("WebSocket Connection Limit & Isolation", () => {
     expect(unsignedMailProc.exitCode).not.toBe(0);
     expect(unsignedMailProc.stderr.toString()).toContain("WEBHOOK_SIGNING_SECRET");
   });
+
+  it("A02/A08/A10 runtime: outbound fetch enforces redirect: error and emits verifiable timestamped HMAC-SHA256 signatures", async () => {
+    const { createHmac } = await import("node:crypto");
+    const { constantTimeEqual } = await import("../../src/security/crypto");
+    const { sendViaResend, sendViaWebhook } = await import("../../src/lib/mailer");
+    const { reportError } = await import("../../src/lib/observability");
+    const { lookupBarcodeExternal } = await import(
+      "../../src/modules/inventory/barcode-lookup"
+    );
+
+    const secret = "test-webhook-signing-secret-12345";
+    const captured: Array<{
+      label: string;
+      redirect?: RequestRedirect;
+      headers: Record<string, string>;
+      body: string;
+    }> = [];
+
+    const makeStub =
+      (label: string) =>
+      async (_input: string | URL | Request, init?: RequestInit) => {
+        captured.push({
+          label,
+          redirect: init?.redirect,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: String(init?.body ?? ""),
+        });
+        return new Response(JSON.stringify({ status: 0 }), { status: 200 });
+      };
+
+    expect(
+      (
+        await sendViaResend(
+          { to: "u@example.com", subject: "S", text: "T" },
+          { apiKey: "re_test_12345", from: "a@example.com", fetchImpl: makeStub("resend") }
+        )
+      ).delivered
+    ).toBe(true);
+
+    expect(
+      (
+        await sendViaWebhook(
+          { to: "u@example.com", subject: "S", text: "T" },
+          {
+            url: "https://hook.example.com/mail",
+            from: "a@example.com",
+            signingSecret: secret,
+            fetchImpl: makeStub("mail-webhook"),
+          }
+        )
+      ).delivered
+    ).toBe(true);
+
+    expect(
+      await reportError(
+        { source: "api", message: "boom" },
+        {
+          url: "https://hook.example.com/err",
+          signingSecret: secret,
+          fetchImpl: makeStub("error-webhook"),
+        }
+      )
+    ).toBe(true);
+
+    await lookupBarcodeExternal("8850123456789", makeStub("barcode"));
+
+    expect(captured.length).toBe(4);
+    for (const c of captured) {
+      expect(c.redirect).toBe("error");
+    }
+
+    for (const c of captured.filter((x) => x.label.endsWith("-webhook"))) {
+      const ts = c.headers["X-HomeStock-Timestamp"];
+      const sig = c.headers["X-HomeStock-Signature"];
+      expect(ts).toMatch(/^\d+$/);
+      const expected = `sha256=${createHmac("sha256", secret)
+        .update(`${ts}.${c.body}`)
+        .digest("hex")}`;
+      expect(constantTimeEqual(sig ?? "", expected)).toBe(true);
+    }
+  });
 });
